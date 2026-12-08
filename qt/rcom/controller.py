@@ -453,10 +453,15 @@ class Controller:
             raise DeviceError("An instrument operation is already in progress")
         if action == "speed":
             value = number(message.get("value"), -self.config.max_speed, self.config.max_speed, "Speed", integer=True)
-            work = lambda: self.speed(value)
+            acceleration = number(message.get("acceleration", self.config.acceleration), 1, 2**31-1, "Acceleration", integer=True)
+            deceleration = number(message.get("deceleration", self.config.deceleration), 1, 2**31-1, "Deceleration", integer=True)
+            work = lambda: self.speed(value, acceleration=acceleration, deceleration=deceleration)
         elif action == "position":
             value = number(message.get("value"), self.config.min_position, self.config.max_position, "Position", integer=True)
-            work = lambda: self.position(value)
+            acceleration = number(message.get("acceleration", self.config.acceleration), 1, 2**31-1, "Acceleration", integer=True)
+            deceleration = number(message.get("deceleration", self.config.deceleration), 1, 2**31-1, "Deceleration", integer=True)
+            position_velocity = number(message.get("position_velocity", self.config.position_velocity), 1, self.config.max_speed, "Positioning speed", integer=True)
+            work = lambda: self.position(value, acceleration=acceleration, deceleration=deceleration, position_velocity=position_velocity)
         elif action == "run_recipe":
             recipe = self.store.get(message.get("recipeId"))
             work = lambda: self.run_recipe(recipe)

@@ -187,6 +187,38 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([cmd for cmd, _ in self.calls if cmd.startswith("configure_")],
                          ["configure_velocity", "configure_position", "configure_velocity"])
 
+    async def test_manual_dispatch_applies_profiles_and_defaults_without_changing_config(self):
+        c = self.controller
+        self.calls.clear()
+        for action, profile in (
+            ("speed", dict(acceleration=123, deceleration=456)),
+            ("position", dict(acceleration=789, deceleration=987, position_velocity=200)),
+            ("speed", {}), ("position", {}),
+        ):
+            await c.dispatch(dict(action=action, value=0, **profile))
+            await c.operation
+            self.assertFalse(c.error)
+        velocity = [kw for cmd, kw in self.calls if cmd == "configure_velocity"]
+        position = [kw for cmd, kw in self.calls if cmd == "configure_position"]
+        self.assertEqual([(kw["acceleration"], kw["deceleration"]) for kw in velocity],
+                         [(123, 456), (self.config.acceleration, self.config.deceleration)])
+        self.assertEqual([(kw["profileAcceleration"], kw["profileDeceleration"], kw["profileVelocity"]) for kw in position],
+                         [(789, 987, 200), (self.config.acceleration, self.config.deceleration, self.config.position_velocity)])
+        self.assertTrue(all(kw["quickStopDeceleration"] == self.config.quick_stop_deceleration for kw in velocity))
+        self.assertEqual(c.config, self.config)
+
+    async def test_manual_dispatch_rejects_invalid_profiles_before_transmission(self):
+        c = self.controller
+        self.calls.clear()
+        for action in ("speed", "position"):
+            fields = ("acceleration", "deceleration", "position_velocity") if action == "position" else ("acceleration", "deceleration")
+            for field in fields:
+                high = self.config.max_speed if field == "position_velocity" else 2**31-1
+                for value in (0, -1, True, None, "100", 1.5, float("nan"), float("inf"), high+1):
+                    with self.subTest(action=action, field=field, value=value), self.assertRaises(ValueError):
+                        await c.dispatch(dict(action=action, value=0, **{field: value}))
+        self.assertEqual(self.calls, [])
+
     async def test_stop_cancels_recipe_without_later_commands(self):
         c = self.controller
         saved = c.store.save(dict(name="Long",steps=[dict(kind="wait",duration=30),dict(kind="position",value=999)]))

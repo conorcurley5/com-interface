@@ -48,15 +48,14 @@ prove successful USB acquisition.
 
 ## Live view and settings
 
-On Control, select **Camera** in the instrument panel. Enlarge/Reduce changes the
-image area while keeping Stop motion in the header. The fullscreen icon in the
-image's upper-right corner fills the display edge to edge with the camera image;
-tap the exit icon there to return. Fullscreen preserves image proportions and
-crops any excess at the edges rather than adding black bars. Camera controls,
-including Stop motion, are overlaid on the image. The normal panel fits the whole
-image. The current frame stays visible while the next frame loads asynchronously.
-Fullscreen uses a window-sized view of the same camera stream. Only the visible
-view loads images; switching views does not restart camera capture. The display remains awake while fullscreen is open. Acquisition continues when
+Control opens directly on the camera preview, with manual motion controls taking
+30% of the panel width. The upper-right enlarge icon expands the preview across
+the control area, hiding the manual panel and speed telemetry while keeping
+Stop motion in the header. Tap the reduce icon there to restore the panels.
+The adjacent camera icon takes a full-resolution snapshot. Acquisition controls
+are available in Settings → Camera. Both preview sizes fit the whole image and
+preserve its aspect ratio. The current frame stays visible while the next frame
+loads asynchronously. Enlarging keeps the same camera stream active. Acquisition continues when
 other pages are open; RGB conversion stops while preview is hidden after the
 initial image. The preview defaults to at most 640 × 400 RGB and targets up to 10 FPS.
 Settings → Instrument → Camera lets you enter custom maximum preview width and

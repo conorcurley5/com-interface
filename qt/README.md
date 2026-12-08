@@ -329,7 +329,10 @@ Recipe speed and position steps can set positive integer `acceleration` and
 `position_velocity` (1–the configured maximum speed). The recipe editor exposes
 these fields for the appropriate step type and seeds new steps from instrument
 settings. Older recipes with omitted fields use the current instrument defaults.
-Each profile is applied before its move; manual motion uses instrument defaults.
+Each profile is applied before its move. Manual `speed` and `position` actions
+accept the same optional profile fields and use instrument defaults when omitted.
+The Control page starts with those defaults and allows separate edits for speed
+and position moves. Saving changed motion defaults in Settings resets these edits.
 Wait and stop steps have no profile fields. Quick-stop deceleration remains an
 instrument setting.
 

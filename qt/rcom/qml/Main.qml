@@ -23,8 +23,6 @@ ApplicationWindow {
     property var config: data.config || ({max_speed:1500,min_position:-100000,max_position:100000})
     property var run: data.run || ({state:"idle",step:0,total:0,elapsed:0})
     property int page: 0
-    property bool cameraFullscreen: false
-    onPageChanged: {if(page!==0) cameraFullscreen=false}
     property real speedValue: 500
     property real positionValue: 0
     property bool available: backend.serviceConnected && Boolean(data.online)
@@ -145,7 +143,6 @@ ApplicationWindow {
 
     Rectangle {
         id: navigation
-        visible: !app.cameraFullscreen
         width: 94
         anchors.top: parent.top
         anchors.bottom: parent.bottom
@@ -216,7 +213,6 @@ ApplicationWindow {
 
     ColumnLayout {
         id: content
-        visible: !app.cameraFullscreen
         anchors.left: navigation.right; anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: parent.bottom
         anchors.leftMargin: app.page===3 ? 0 : 26; anchors.rightMargin: app.page===3 ? 0 : 26; anchors.topMargin: app.page===3 ? 0 : 24; anchors.bottomMargin: app.page===3 ? 0 : 24
         spacing: 14
@@ -234,20 +230,6 @@ ApplicationWindow {
         }
     }
 
-    Rectangle {
-        id: cameraFullscreenLayer
-        objectName: "cameraFullscreenLayer"
-        anchors.fill: parent; z: 4; color: Theme.background
-        visible: app.cameraFullscreen
-        Loader {
-            anchors.fill: parent
-            active: app.cameraFullscreen
-            sourceComponent: Component {
-                CameraView { control: app; fullscreen: true; canEnlarge: false }
-            }
-        }
-    }
-
     Timer { id: toastTimer; interval: app.toastDuration; onTriggered: app.dismissToast() }
     NotificationToast { control: app }
     NotificationCenter { id: notificationCenter; control: app; sidebarWidth: navigation.width }
@@ -257,7 +239,7 @@ ApplicationWindow {
     Timer {
         id: idleTimer
         interval: Math.max(1, app.hostSettings.display.idleDimSeconds || 0)*1000
-        readonly property bool eligible: !app.cameraFullscreen && (app.hostSettings.display.idleDimSeconds || 0)>0 && !app.data.busy && app.run.state!=="running" && !app.reportedMoving && !app.standstillPending && !Boolean((app.hostSettings.firmware || {}).active) && !app.editorOpen && !textKeyboard.visible && !numberPad.visible && !confirmation.visible && !notificationCenter.visible
+        readonly property bool eligible: (app.hostSettings.display.idleDimSeconds || 0)>0 && !app.data.busy && app.run.state!=="running" && !app.reportedMoving && !app.standstillPending && !Boolean((app.hostSettings.firmware || {}).active) && !app.editorOpen && !textKeyboard.visible && !numberPad.visible && !confirmation.visible && !notificationCenter.visible
         running: eligible
         onTriggered: app.dimmed=true
     }

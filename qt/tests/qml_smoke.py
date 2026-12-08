@@ -272,26 +272,32 @@ def main():
         assert window.grabWindow().save(f"/tmp/rcom-{name}.png")
 
     screenshot("control-ready")
-    click("cameraViewButton")
-    assert camera.preview
+    assert camera.preview, "Control should open directly on the camera preview"
+    manual_panel=control("manualControlPanel")
+    camera_panel=control("cameraControlPanel")
+    panel_width=manual_panel.width()+camera_panel.width()
+    assert abs(manual_panel.width()/panel_width-0.3)<0.01
+    for removed in ("instrumentViewButton", "cameraViewButton", "cameraFullscreenButton", "cameraAcquireButton"):
+        assert window.findChild(QObject,removed) is None, removed
     click("cameraSnapshotButton")
     assert camera.actions[-1][0]=="snapshot"
     preview_changes=len(camera.preview_changes)
-    click("cameraFullscreenButton")
-    assert window.property("cameraFullscreen")
-    assert control("cameraFullscreenStopButton").property("visible")
-    assert not control("stopButton").property("visible")
-    preview=control("cameraFullscreenPreviewImage")
+    preview=control("cameraPreviewImage")
+    normal_width=preview.width()
+    normal_height=preview.height()
+    click("cameraEnlargeButton")
+    assert control("controlPage").property("cameraExpanded")
+    assert control("stopButton").property("visible")
+    assert not control("forwardButton").property("visible")
+    assert preview.width()>normal_width and preview.height()>normal_height
     for _ in range(100):
         if preview.property("paintedWidth")>0:
             break
         QTest.qWait(20)
-    assert preview.property("paintedWidth")>0, f"Fullscreen image not ready: {preview.property('source')}"
-    assert not control("cameraPreviewImage").property("visible")
-    assert abs(preview.width()-window.width())<1
-    assert abs(preview.height()-window.height())<1
-    assert preview.property("paintedWidth")>=window.width()-1
-    assert preview.property("paintedHeight")>=window.height()-1
+    assert preview.property("paintedWidth")>0, f"Camera image not ready: {preview.property('source')}"
+    assert preview.property("paintedWidth")<=preview.width()+1
+    assert preview.property("paintedHeight")<=preview.height()+1
+    assert abs(preview.property("paintedWidth")/preview.property("paintedHeight")-4/3)<0.01
     assert camera.preview and len(camera.preview_changes)==preview_changes
     # Keep the red frame on screen while a deliberately slow green replacement loads.
     images.delay=0.3
@@ -309,47 +315,40 @@ def main():
         if window.grabWindow().pixelColor(sample).green()>100:
             break
     assert window.grabWindow().pixelColor(sample).green()>100, "Replacement frame did not appear"
-    assert window.grabWindow().pixelColor(1,1).green()>100, "Fullscreen image left a black border"
     images.delay=0
-    screenshot("camera-fullscreen")
-    click("cameraExitFullscreenButton")
-    assert not window.property("cameraFullscreen")
+    screenshot("camera-expanded")
+    click("cameraSnapshotButton")
+    assert camera.actions[-1][0]=="snapshot"
+    click("cameraReduceButton")
+    assert not control("controlPage").property("cameraExpanded")
     assert control("forwardButton").property("visible")
     assert camera.preview and len(camera.preview_changes)==preview_changes
-    click("cameraEnlargeButton")
-    assert control("stopButton").property("visible")
-    assert not control("forwardButton").property("visible")
-    screenshot("camera-expanded")
-    click("cameraReduceButton")
-    click("instrumentViewButton")
-    assert not camera.preview
     window.resize(1024,600)
     QTest.qWait(100)
-    for name in ("instrumentViewButton", "cameraViewButton"):
+    assert abs(manual_panel.width()/(manual_panel.width()+camera_panel.width())-0.3)<0.01
+    for name in ("reverseButton", "forwardButton", "manualSpeedModeButton", "manualPositionModeButton"):
         assert not control(name).property("contentItem").property("truncated"), f"{name} clips its label"
-    click("cameraViewButton")
-    compact_preview_changes=len(camera.preview_changes)
-    click("cameraFullscreenButton")
-    compact_preview=control("cameraFullscreenPreviewImage")
-    for _ in range(100):
-        if compact_preview.property("paintedWidth")>0:
-            break
-        QTest.qWait(20)
-        time.sleep(0.01)
-    assert abs(compact_preview.width()-1024)<1
-    assert abs(compact_preview.height()-600)<1
-    assert compact_preview.property("paintedWidth")>=1023
-    assert compact_preview.property("paintedHeight")>=599
-    assert camera.preview and len(camera.preview_changes)==compact_preview_changes
-    screenshot("camera-fullscreen-compact")
-    click("cameraExitFullscreenButton")
-    assert camera.preview and len(camera.preview_changes)==compact_preview_changes
-    click("instrumentViewButton")
+    click("manualPositionModeButton")
+    assert control("manualPositionSpeedField").property("visible")
+    position_button=control("manualPositionButton")
+    assert position_button.mapToScene(QPointF(0,position_button.height())).y()<600
+    screenshot("control-position-compact")
+    click("manualSpeedModeButton")
+    click("cameraEnlargeButton")
+    assert control("stopButton").property("visible")
+    assert not manual_panel.property("visible")
+    screenshot("camera-expanded-compact")
+    click("cameraReduceButton")
+    assert camera.preview and len(camera.preview_changes)==preview_changes
+    click("nav1")
+    assert not camera.preview
+    click("nav0")
+    assert camera.preview
     window.resize(1280,800)
     QTest.qWait(100)
     if "--camera-only" in sys.argv:
         assert not warnings, f"QML warnings: {warnings}"
-        print("Camera Qt checks passed: 1280×800 and 1024×600 fullscreen image bounds, aspect crop, no black border, retained frames during loading, uninterrupted preview, exit controls and unclipped view labels")
+        print("Camera Qt checks passed: default preview, 30/70 panel split, enlarge/reduce, retained frames, aspect fit, snapshot, stop access and page visibility at both display sizes")
         del engine
         return 0
     window.setProperty("toastDuration",350)
@@ -443,9 +442,48 @@ def main():
     assert backend.actions[-1][0]=="stop"
     assert not control("numberPad").property("visible")
     click("forwardButton")
-    assert backend.actions[-1]==("speed",dict(value=750))
+    assert backend.actions[-1]==("speed",dict(value=750,acceleration=1000,deceleration=1000))
     click("reverseButton")
-    assert backend.actions[-1]==("speed",dict(value=-750))
+    assert backend.actions[-1]==("speed",dict(value=-750,acceleration=1000,deceleration=1000))
+
+    def manual_number(field, value):
+        click(field)
+        for digit in str(value):
+            click("numberKey"+digit)
+        click("numberApplyButton")
+
+    manual_number("manualAccelerationField",1234)
+    manual_number("manualDecelerationField",2345)
+    click("forwardButton")
+    assert backend.actions[-1]==("speed",dict(value=750,acceleration=1234,deceleration=2345))
+    click("reverseButton")
+    assert backend.actions[-1]==("speed",dict(value=-750,acceleration=1234,deceleration=2345))
+    backend.changed.emit()  # Telemetry updates must not discard edits.
+    QTest.qWait(30)
+    assert control("manualAccelerationField").property("value")=="1234"
+    click("manualPositionModeButton")
+    assert control("manualAccelerationField").property("value")=="1000"
+    assert control("manualDecelerationField").property("value")=="1000"
+    assert control("manualPositionSpeedField").property("value")=="1000"
+    manual_number("manualAccelerationField",3456)
+    manual_number("manualDecelerationField",4567)
+    manual_number("manualPositionSpeedField",650)
+    click("manualPositionButton")
+    assert backend.actions[-1]==("position",dict(value=0,acceleration=3456,deceleration=4567,position_velocity=650))
+    screenshot("control-position")
+    click("manualSpeedModeButton")
+    assert control("manualAccelerationField").property("value")=="1234"
+    assert control("manualDecelerationField").property("value")=="2345"
+    backend.data["config"].update(acceleration=2600,deceleration=2700,position_velocity=800)
+    backend.changed.emit()
+    QTest.qWait(30)
+    assert control("manualAccelerationField").property("value")=="2600"
+    assert control("manualDecelerationField").property("value")=="2700"
+    click("manualPositionModeButton")
+    assert control("manualPositionSpeedField").property("value")=="800"
+    backend.data["config"].update(acceleration=1000,deceleration=1000,position_velocity=1000)
+    backend.changed.emit()
+    click("manualSpeedModeButton")
     backend.data["busy"]=True
     backend.changed.emit()
     QTest.qWait(50)
