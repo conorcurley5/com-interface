@@ -17,8 +17,8 @@ Item {
         return step.kind==="speed" ? "Hold velocity" : step.kind==="position" ? "Move to position" : step.kind==="wait" ? "Wait" : "Stop motion"
     }
     function stepDetail(step) {
-        if(step.kind==="speed") return step.value+" drive units  ·  "+step.duration+" s at velocity"
-        if(step.kind==="position") return step.value+" drive units  ·  wait for arrival"
+        if(step.kind==="speed") return step.value+" "+control.motionUnits.velocity+"  ·  "+step.duration+" s at velocity"
+        if(step.kind==="position") return step.value+" "+control.motionUnits.position+"  ·  wait for arrival"
         if(step.kind==="wait") return "Stop, then wait "+step.duration+" seconds"
         return "Controlled stop · verify zero velocity"
     }
@@ -26,9 +26,9 @@ Item {
         if(step.kind!=="speed" && step.kind!=="position") return ""
         var accel=step.acceleration===undefined ? control.config.acceleration : step.acceleration
         var decel=step.deceleration===undefined ? control.config.deceleration : step.deceleration
-        var detail="Accel "+accel+"  ·  Decel "+decel
-        if(step.kind==="position") detail+="  ·  Positioning velocity "+(step.position_velocity===undefined ? control.config.position_velocity : step.position_velocity)
-        return detail+" (drive units)"
+        var detail="Accel "+accel+" "+control.motionUnits.acceleration+"  ·  Decel "+decel+" "+control.motionUnits.acceleration
+        if(step.kind==="position") detail+="  ·  Positioning velocity "+(step.position_velocity===undefined ? control.config.position_velocity : step.position_velocity)+" "+control.motionUnits.velocity
+        return detail
     }
     readonly property string detailsKey: selected ? selected.id+":"+JSON.stringify(selected.imaging || {}) : ""
     onDetailsKeyChanged: revealDetails.restart()

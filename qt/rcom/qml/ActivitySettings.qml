@@ -28,7 +28,7 @@ Item {
                                 {label:"Drive mode",value:control.status.modeDisplay===3 ? "Profile velocity" : control.status.modeDisplay===1 ? "Profile position" : String(control.status.modeDisplay || "—")},
                                 {label:"Statusword",value:control.status.statusword===undefined ? "—" : "0x"+Number(control.status.statusword).toString(16).toUpperCase()},
                                 {label:"Homing method",value:control.config.homing_method===null ? "Not commissioned" : String(control.config.homing_method===undefined ? "—" : control.config.homing_method)},
-                                {label:"Speed limit",value:String(control.config.max_speed)+" drive units"}
+                                {label:"Velocity limit",value:String(control.config.max_speed)+" "+control.motionUnits.velocity}
                             ]
                             ColumnLayout { required property var modelData; Layout.fillWidth: true; spacing: 4
                                 Text { text: modelData.label; color: Theme.muted; font.pixelSize: 13 }
@@ -39,7 +39,7 @@ Item {
                         ActionButton { objectName: "readFaultMemoryButton"; text: "Read fault memory"; Layout.fillWidth: true; enabled: control.idle; onClicked: control.send("read_errors") }
                         ActionButton { text: "Reset fault & enable"; destructive: true; Layout.fillWidth: true; enabled: control.idle && control.status.fault===true
                             onClicked: control.confirm("Reset fault and enable drive?", "The firmware resets the fault AND enables the drive. Correct the fault cause and ensure the instrument is clear before continuing.", "Reset & enable", function(){control.send("reset_fault")}) }
-                        Text { text: "Values are in drive units. Edit calibrated limits and homing settings under Instrument settings."; color: Theme.muted; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                        Text { text: "Velocity in "+control.motionUnits.velocity+", position in "+control.motionUnits.position+", acceleration and deceleration in "+control.motionUnits.acceleration+". Edit limits and homing settings under Drive."; color: Theme.muted; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
                         Text { text: "RCOM 0.1.0 · Qt Quick / PySide6"; color: Theme.muted; font.pixelSize: 12 }
                     }
                 }

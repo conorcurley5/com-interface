@@ -31,6 +31,7 @@ ApplicationWindow {
     readonly property bool reportedMoving: Boolean(status.moving) || Math.abs(status.velocityActual || 0)>standstillTolerance
     readonly property bool standstillPending: Number.isFinite(status.velocityActual) && data.standstill!==undefined && !Boolean(data.standstill.settled)
     property var config: data.config || ({max_speed:1500,min_position:-100000,max_position:100000})
+    readonly property var motionUnits: ({velocity:"RPM",position:"10⁻³ rev",acceleration:"RPM/s"})
     property var run: data.run || ({state:"idle",step:0,total:0,elapsed:0})
     property int page: 0
     property real speedValue: 500
@@ -43,7 +44,19 @@ ApplicationWindow {
     property int unreadNotifications: 0
     property var currentToast: null
     property var toastQueue: []
-    property int toastDuration: 5000
+    readonly property var notificationSettings: Object.assign({enabled:true,showInfo:true,showWarnings:true,showErrors:true,durationMs:3000,showProgress:true,pauseOnHover:false},hostSettings.notifications || {})
+    readonly property string notificationSettingsKey: JSON.stringify(notificationSettings)
+    onNotificationSettingsKeyChanged: {
+        toastQueue=toastQueue.filter(function(entry){return app.popupAllowed(entry.level)})
+        if(currentToast && !popupAllowed(currentToast.level)) dismissToast()
+    }
+    readonly property int toastDuration: notificationSettings.durationMs
+    property int activeToastDuration: 3000
+    property real toastRemainingMs: 0
+    property real toastLastTick: 0
+    onToastDurationChanged: {
+        if(currentToast) { activeToastDuration=toastDuration; toastRemainingMs=toastDuration; toastLastTick=Date.now() }
+    }
     property bool notificationsReady: false
     property var notificationSources: ({})
     property var seenEvents: []
@@ -117,6 +130,9 @@ ApplicationWindow {
         confirmTitle=title; confirmText=text; confirmAction=action; confirmCallback=callback; confirmation.open()
     }
     function format(value, digits) { return value === undefined || !available ? "—" : Number(value).toLocaleString(Qt.locale("en_IE"), "f", digits || 0) }
+    function popupAllowed(level) {
+        return notificationSettings.enabled && (level==="error" ? notificationSettings.showErrors : level==="warning" ? notificationSettings.showWarnings : notificationSettings.showInfo)
+    }
     function notify(text,error,level,when) {
         if(!text) return
         var now=Date.now()
@@ -126,16 +142,20 @@ ApplicationWindow {
         var items=notifications.slice(); items.unshift(entry); notifications=items.slice(0,40)
         if(!notificationCenter.visible) {
             unreadNotifications++
-            var queue=toastQueue.slice(); queue.push(entry); toastQueue=queue.slice(-20)
-            if(currentToast===null) showNextToast()
+            if(popupAllowed(severity)) {
+                var queue=toastQueue.slice(); queue.push(entry); toastQueue=queue.slice(-20)
+                if(currentToast===null) showNextToast()
+            }
         }
     }
     function showNextToast() {
-        if(!toastQueue.length) {currentToast=null;return}
-        var queue=toastQueue.slice(); currentToast=queue.shift(); toastQueue=queue; toastTimer.restart()
+        var queue=toastQueue.filter(function(entry){return app.popupAllowed(entry.level)})
+        if(!queue.length) {currentToast=null;toastQueue=[];toastRemainingMs=0;return}
+        currentToast=queue.shift(); toastQueue=queue
+        activeToastDuration=toastDuration; toastRemainingMs=activeToastDuration; toastLastTick=Date.now()
     }
-    function dismissToast() { toastTimer.stop(); currentToast=null; showNextToast() }
-    function hideToasts() { toastTimer.stop(); currentToast=null; toastQueue=[] }
+    function dismissToast() { currentToast=null; showNextToast() }
+    function hideToasts() { currentToast=null; toastQueue=[]; toastRemainingMs=0 }
     function openNotifications() { notificationCenter.open() }
     function syncNotificationSources() {
         if(!notificationsReady) return
@@ -263,8 +283,18 @@ ApplicationWindow {
         }
     }
 
-    Timer { id: toastTimer; interval: app.toastDuration; onTriggered: app.dismissToast() }
-    NotificationToast { control: app }
+    Timer {
+        id: toastTimer; interval: 33; repeat: true
+        running: app.currentToast!==null && !(app.notificationSettings.pauseOnHover && notificationToast.hovered)
+        onRunningChanged: { if(running) app.toastLastTick=Date.now() }
+        onTriggered: {
+            var now=Date.now()
+            app.toastRemainingMs=Math.max(0,app.toastRemainingMs-(now-app.toastLastTick))
+            app.toastLastTick=now
+            if(app.toastRemainingMs<=0) app.dismissToast()
+        }
+    }
+    NotificationToast { id: notificationToast; control: app }
     NotificationCenter { id: notificationCenter; control: app; sidebarWidth: navigation.width }
     NumberPad { id: numberPad }
     NameKeyboard { id: textKeyboard; objectName: "settingsKeyboard" }

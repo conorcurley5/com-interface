@@ -23,8 +23,8 @@ Item {
     }
     function detail(step) {
         if(!step) return ""
-        if(step.kind==="speed") return step.value+" drive units · hold "+step.duration+" s"
-        if(step.kind==="position") return step.value+" drive units · wait for arrival"
+        if(step.kind==="speed") return step.value+" "+control.motionUnits.velocity+" · hold "+step.duration+" s"
+        if(step.kind==="position") return step.value+" "+control.motionUnits.position+" · wait for arrival"
         return step.kind==="wait" ? "Stop, then wait "+step.duration+" s" : "Controlled stop · verify standstill"
     }
     function clock(seconds) {
@@ -123,12 +123,12 @@ Item {
                             visible: !root.cameraExpanded; Layout.fillWidth: true; spacing: 16
                             ColumnLayout {
                                 Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 6
-                                Text { text: "Actual velocity"; color: Theme.muted; font.pixelSize: 14 }
+                                Text { text: "Actual velocity ("+control.motionUnits.velocity+")"; color: Theme.muted; font.pixelSize: 14; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                                 Text { objectName: "recipeRunActualVelocity"; text: control.format(control.status.velocityActual); Layout.fillWidth: true; elide: Text.ElideRight; color: Theme.text; font.pixelSize: root.compact ? 28 : 34; font.weight: Font.Medium }
                             }
                             ColumnLayout {
                                 Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 6
-                                Text { text: "Actual position"; color: Theme.muted; font.pixelSize: 14 }
+                                Text { text: "Actual position ("+control.motionUnits.position+")"; color: Theme.muted; font.pixelSize: 14; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                                 Text { objectName: "recipeRunActualPosition"; text: control.format(control.status.positionActual); Layout.fillWidth: true; elide: Text.ElideRight; color: Theme.text; font.pixelSize: root.compact ? 28 : 34; font.weight: Font.Medium }
                             }
                         }

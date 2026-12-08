@@ -56,7 +56,7 @@ Panel {
                 Text { text: root.update.message || "Ready to update"; color: Theme.text; font.pixelSize: 16; wrapMode: Text.WordWrap; Layout.fillWidth: true }
             }
             Text { visible: Boolean(root.update.error); text: root.update.error || ""; color: Theme.danger; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-            Text { objectName: "softwareUpdateMotionHint"; visible: root.moving || root.control.standstillPending; text: root.moving ? "Stop the instrument and recipe before updating." : "Waiting for speed to stay within ±" + root.control.standstillTolerance + " drive units for " + ((root.control.config.standstill_settle_ms || 1000)/1000) + " s."; color: Theme.amber; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+            Text { objectName: "softwareUpdateMotionHint"; visible: root.moving || root.control.standstillPending; text: root.moving ? "Stop the instrument and recipe before updating." : "Waiting for velocity to stay within ±" + root.control.standstillTolerance + " " + control.motionUnits.velocity + " for " + ((root.control.config.standstill_settle_ms || 1000)/1000) + " s."; color: Theme.amber; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true }
             RowLayout {
                 Layout.fillWidth: true; spacing: 12
                 ActionButton {

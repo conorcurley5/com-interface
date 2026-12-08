@@ -26,6 +26,7 @@ from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtTest import QTest
 
 from rcom.config import Config
+from rcom.notifications import DEFAULTS as NOTIFICATION_DEFAULTS, NotificationSettings
 from rcom.recipes import validate_recipe
 from rcom.camera import SimulatedCamera, basic_features
 from rcom.camera_gui import CameraBridge, CameraImages
@@ -60,7 +61,7 @@ class Fixture(QObject):
                         velocityActual=0,positionActual=10000),
             run=dict(state="idle",name="",step=0,total=0,elapsed=0),recipes=[recipe],
             configWritable=True,configRevision=0,configSaving=False,configError="",
-            hostSettings=dict(busy=False,error="",notice="",
+            hostSettings=dict(busy=False,error="",notice="",notifications=dict(NOTIFICATION_DEFAULTS),
                 firmware=dict(available=True,reason="",phase="idle",active=False,busy=False,serialPaused=False,ports=[],log="",error="",message="Ready to download firmware",repository="https://github.com/conorcurley5/rcom-device.git",branch="main",environment="esp32-s3-devkitc-1",commit="",uploadedCommit=""),
                 updates=dict(available=True,busy=False,phase="idle",repository="https://github.com/conorcurley5/com-interface.git",branch="main",installedCommit="abc123456789",message="Ready to update",error="",reason="",checking=False,latestCommit="",comparison="unchecked",checkedAt="",checkError=""),
                 serial=dict(busy=False,reason="",ports=[dict(path="/dev/serial/by-id/usb-ESP32-controller",device="/dev/ttyACM0",description="ESP32 controller",label="ESP32 controller · /dev/ttyACM0",aliases=["/dev/ttyACM0","/dev/serial/by-id/usb-ESP32-controller"])]),
@@ -119,6 +120,9 @@ class Fixture(QObject):
             Config(**fields["config"])
             self.data["config"]=fields["config"]
             self.data["configRevision"]+=1
+            self.changed.emit()
+        elif action=="notifications_save":
+            self.data["hostSettings"]["notifications"].update(NotificationSettings.validate(fields["notifications"]))
             self.changed.emit()
         elif action=="display_save":
             if "idleDimSeconds" in fields["display"]:
@@ -395,17 +399,21 @@ def main():
         print("Camera Qt checks passed: default preview, 30/70 panel split, enlarge/reduce, retained frames, aspect fit, snapshot, stop access and page visibility at both display sizes")
         del engine
         return 0
-    window.setProperty("toastDuration",350)
+    assert window.property("toastDuration")==3000
     backend.message.emit("Test notification",True)
     QTest.qWait(30)
     assert window.property("unreadNotifications")==1
     assert control("notificationToast").property("visible")
     assert control("notificationToastText").property("text")=="Test notification"
+    progress=control("notificationToastProgress")
+    assert progress.property("visible")
+    initial_progress=progress.property("value")
+    QTest.qWait(150)
+    assert 0<progress.property("value")<initial_progress
     screenshot("notification-toast")
-    QTest.qWait(300)
+    QTest.qWait(3000)
     assert not control("notificationToast").property("visible")
     assert window.property("unreadNotifications")==1
-    window.setProperty("toastDuration",5000)
     backend.message.emit("First queued notification",False)
     backend.message.emit("Second queued notification",False)
     QTest.qWait(30)
@@ -818,6 +826,47 @@ def main():
     assert control("cameraPreviewWidth").property("value")=="1280"
     screenshot("settings-camera-preview")
     click("settingsSection_instrument")
+    click("settingsItem_notifications")
+    assert control("settingsPageTitle").property("text")=="Notifications"
+    assert control("notificationDurationField").property("value")=="3"
+    click("notificationsButton")
+    click("closeNotificationsButton")
+    click("notificationSetting_showInfo")
+    assert backend.actions[-1]==("notifications_save",dict(notifications=dict(showInfo=False)))
+    backend.message.emit("Filtered information",False)
+    QTest.qWait(40)
+    assert not control("notificationToast").property("visible")
+    assert any(item["message"]=="Filtered information" for item in saved_notifications())
+    backend.message.emit("Error popup remains enabled",True)
+    QTest.qWait(40)
+    assert control("notificationToastText").property("text")=="Error popup remains enabled"
+    click("notificationSetting_enabled")
+    assert not control("notificationToast").property("visible")
+    backend.message.emit("Disabled popup kept in history",True)
+    QTest.qWait(40)
+    assert not control("notificationToast").property("visible")
+    assert any(item["message"]=="Disabled popup kept in history" for item in saved_notifications())
+    click("notificationSetting_enabled")
+    assert not control("notificationToast").property("visible")
+    click("notificationSetting_showInfo")
+    recipe_number("notificationDurationField",1)
+    assert window.property("toastDuration")==1000
+    click("notificationSetting_pauseOnHover")
+    click("notificationTestButton")
+    toast_text=control("notificationToastText")
+    QTest.mouseMove(window,toast_text.mapToScene(QPointF(toast_text.width()/2,toast_text.height()/2)).toPoint())
+    QTest.qWait(60)
+    remaining=window.property("toastRemainingMs")
+    QTest.qWait(250)
+    assert abs(window.property("toastRemainingMs")-remaining)<50, "Hover must pause the countdown"
+    screenshot("notification-settings-hover")
+    QTest.mouseMove(window,QPointF(10,10).toPoint())
+    QTest.qWait(1100)
+    assert not control("notificationToast").property("visible")
+    click("notificationDefaultsButton")
+    assert window.property("toastDuration")==3000
+    assert backend.data["hostSettings"]["notifications"]==NOTIFICATION_DEFAULTS
+    screenshot("settings-notifications")
     click("settingsItem_software")
     assert control("settingsPageTitle").property("text")=="Software update"
     QTest.qWait(250)
@@ -852,7 +901,7 @@ def main():
     backend.changed.emit()
     QTest.qWait(30)
     assert not control("softwareUpdateButton").property("enabled")
-    assert "Waiting for speed" in control("softwareUpdateMotionHint").property("text")
+    assert "Waiting for velocity" in control("softwareUpdateMotionHint").property("text")
     backend.data["standstill"]["settled"]=True
     backend.data["status"]["velocityActual"]=0
     backend.changed.emit()
@@ -1091,7 +1140,7 @@ def main():
     window.resize(1024,600)
     click("nav3")
     click("settingsSection_instrument")
-    for category in ("connection","software","firmware"):
+    for category in ("connection","notifications","software","firmware"):
         click("settingsItem_"+category)
         screenshot("settings-compact-"+category)
     click("settingsSection_drive")

@@ -37,9 +37,10 @@ class VideoOverlay:
         fresh = now-data.get("observedAt", 0) <= 1
         velocity = data.get("velocity") if fresh else None
         position = data.get("position") if fresh else None
+        target_unit = {"Velocity": " RPM", "Position": " 10⁻³ rev"}.get(data.get("mode"), "")
         return (f"Step {data.get('step', 0)}/{data.get('total', 0)},  Mode: {data.get('mode', 'Preparing')},  "
-                f"Target: {self.number(data.get('target'))},  Current Velocity: {self.number(velocity)},  "
-                f"Current Position: {self.number(position)}")
+                f"Target: {self.number(data.get('target'))}{target_unit},  Current Velocity: {self.number(velocity)} RPM,  "
+                f"Current Position: {self.number(position)} 10⁻³ rev")
 
     def render(self, pixels, data, now):
         text = self.label(data, now)

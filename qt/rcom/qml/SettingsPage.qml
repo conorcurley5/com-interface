@@ -10,7 +10,7 @@ Item {
     property string expandedSection: "instrument"
     property var selection: ({instrument:"connection",drive:"velocity",network:"wifi",display:"brightness",activity:"health",camera:"camera_connection"})
     readonly property var sections: [
-        {key:"instrument",label:"Instrument",icon:"computer",items:[{key:"connection",label:"Connection"},{key:"software",label:"Software update"},{key:"firmware",label:"Module firmware"}]},
+        {key:"instrument",label:"Instrument",icon:"computer",items:[{key:"connection",label:"Connection"},{key:"notifications",label:"Notifications"},{key:"software",label:"Software update"},{key:"firmware",label:"Module firmware"}]},
         {key:"drive",label:"Drive",icon:"engine",items:[{key:"velocity",label:"Velocity"},{key:"position",label:"Position"},{key:"homing",label:"Homing"}]},
         {key:"network",label:"Network",icon:"wifi",items:[{key:"wifi",label:"Wi-Fi"},{key:"network_status",label:"Connection status"}]},
         {key:"display",label:"Display",icon:"monitor",items:[{key:"brightness",label:"Brightness"},{key:"idle",label:"Idle dimming"},{key:"screen",label:"Screen"}]},
@@ -97,7 +97,7 @@ Item {
                 }
                 StackLayout {
                     Layout.fillWidth: true; Layout.fillHeight: true
-                    currentIndex: ({instrument:root.selection.instrument==="firmware" ? 2 : root.selection.instrument==="software" ? 1 : 0,drive:0,network:3,display:4,activity:5,camera:6})[root.section]
+                    currentIndex: ({instrument:root.selection.instrument==="notifications" ? 7 : root.selection.instrument==="firmware" ? 2 : root.selection.instrument==="software" ? 1 : 0,drive:0,network:3,display:4,activity:5,camera:6})[root.section]
                     // Connection and Drive share one editor so unsaved changes
                     // survive moving between their sections without stale copies.
                     InstrumentSettings { control: root.control; category: root.section==="drive" ? root.selection.drive : "connection" }
@@ -115,6 +115,7 @@ Item {
                         CameraSettings { control: root.control; category: root.selection.camera }
                         CameraPreviewSettings { control: root.control }
                     }
+                    NotificationSettings { control: root.control }
                 }
             }
         }

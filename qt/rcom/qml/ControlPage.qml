@@ -19,7 +19,8 @@ Item {
     }
     function editProfile(key, title, maximum) {
         var speedMode=root.mode===0
-        control.number(title,profileValue(key),1,maximum,true,function(value){
+        var unit=key==="position_velocity" ? control.motionUnits.velocity : control.motionUnits.acceleration
+        control.number(title+" ("+unit+")",profileValue(key),1,maximum,true,function(value){
             var profile=Object.assign({},speedMode ? root.speedProfile : root.positionProfile)
             profile[key]=value
             if(speedMode) root.speedProfile=profile
@@ -84,30 +85,30 @@ Item {
                                     objectName: "manualTargetField"
                                     Layout.fillWidth: true; implicitWidth: 0; implicitHeight: 66
                                     value: String(root.mode===0 ? control.speedValue : control.positionValue)
-                                    unit: "drive units"; enabled: !control.data.busy
+                                    unit: root.mode===0 ? control.motionUnits.velocity : control.motionUnits.position; enabled: !control.data.busy
                                     onClicked: {
-                                        if(root.mode===0) control.number("Target velocity",control.speedValue,0,control.config.max_speed,true,function(v){control.speedValue=v})
-                                        else control.number("Absolute position",control.positionValue,control.config.min_position,control.config.max_position,true,function(v){control.positionValue=v})
+                                        if(root.mode===0) control.number("Target velocity ("+control.motionUnits.velocity+")",control.speedValue,0,control.config.max_speed,true,function(v){control.speedValue=v})
+                                        else control.number("Absolute position ("+control.motionUnits.position+")",control.positionValue,control.config.min_position,control.config.max_position,true,function(v){control.positionValue=v})
                                     }
                                 }
-                                Text { text: root.mode===0 ? "Limit  "+control.config.max_speed+" drive units" : "Range  "+control.config.min_position+" to "+control.config.max_position; color: Theme.muted; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                                Text { text: root.mode===0 ? "Limit  "+control.config.max_speed+" "+control.motionUnits.velocity : "Range  "+control.config.min_position+" to "+control.config.max_position+" "+control.motionUnits.position; color: Theme.muted; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
                                 GridLayout {
                                     columns: 2; columnSpacing: 10; rowSpacing: 8
                                     Layout.fillWidth: true
-                                    Text { text: "Accel"; color: Theme.muted; font.pixelSize: 14 }
-                                    Text { text: "Decel"; color: Theme.muted; font.pixelSize: 14 }
+                                    Text { text: "Accel ("+control.motionUnits.acceleration+")"; color: Theme.muted; font.pixelSize: 14 }
+                                    Text { text: "Decel ("+control.motionUnits.acceleration+")"; color: Theme.muted; font.pixelSize: 14 }
                                     TouchField {
                                         objectName: "manualAccelerationField"
                                         Layout.fillWidth: true; implicitWidth: 0; implicitHeight: 54; valuePixelSize: 22
                                         value: String(root.profileValue("acceleration")); enabled: !control.data.busy
-                                        Accessible.name: "Acceleration "+value
+                                        Accessible.name: "Acceleration "+value+" "+control.motionUnits.acceleration
                                         onClicked: root.editProfile("acceleration","Acceleration",2147483647)
                                     }
                                     TouchField {
                                         objectName: "manualDecelerationField"
                                         Layout.fillWidth: true; implicitWidth: 0; implicitHeight: 54; valuePixelSize: 22
                                         value: String(root.profileValue("deceleration")); enabled: !control.data.busy
-                                        Accessible.name: "Deceleration "+value
+                                        Accessible.name: "Deceleration "+value+" "+control.motionUnits.acceleration
                                         onClicked: root.editProfile("deceleration","Deceleration",2147483647)
                                     }
                                 }
@@ -115,8 +116,8 @@ Item {
                                 TouchField {
                                     objectName: "manualPositionSpeedField"; visible: root.mode===1
                                     Layout.fillWidth: true; implicitWidth: 0; implicitHeight: 54; valuePixelSize: 22
-                                    value: String(root.profileValue("position_velocity")); unit: "drive units"; enabled: !control.data.busy
-                                    Accessible.name: "Positioning velocity "+value
+                                    value: String(root.profileValue("position_velocity")); unit: control.motionUnits.velocity; enabled: !control.data.busy
+                                    Accessible.name: "Positioning velocity "+value+" "+unit
                                     onClicked: root.editProfile("position_velocity","Positioning velocity",control.config.max_speed)
                                 }
                             }
@@ -140,12 +141,12 @@ Item {
                             visible: !root.cameraExpanded
                             Layout.fillWidth: true
                             ColumnLayout {
-                                Text { text: "Actual velocity"; color: Theme.muted; font.pixelSize: 14 }
+                                Text { text: "Actual velocity ("+control.motionUnits.velocity+")"; color: Theme.muted; font.pixelSize: 14 }
                                 Text { text: control.format(control.status.velocityActual); color: Theme.text; font.pixelSize: 32; font.weight: Font.Medium }
                             }
                             Item { Layout.fillWidth: true }
                             ColumnLayout {
-                                Text { text: "Position"; color: Theme.muted; font.pixelSize: 14 }
+                                Text { text: "Position ("+control.motionUnits.position+")"; color: Theme.muted; font.pixelSize: 14 }
                                 Text { text: control.format(control.status.positionActual); color: Theme.text; font.pixelSize: 28; font.weight: Font.Medium }
                             }
                             Item { Layout.fillWidth: true }
@@ -155,7 +156,7 @@ Item {
                         RowLayout { visible: !root.cameraExpanded; Layout.fillWidth: true
                             Text { text: "VELOCITY · LAST 60 SECONDS"; color: Theme.muted; font.pixelSize: 10; font.letterSpacing: 1 }
                             Item { Layout.fillWidth: true }
-                            Text { text: "drive units"; color: Theme.muted; font.pixelSize: 11 }
+                            Text { text: control.motionUnits.velocity; color: Theme.muted; font.pixelSize: 11 }
                         }
                     }
                 }

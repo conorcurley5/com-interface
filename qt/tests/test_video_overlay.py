@@ -10,7 +10,7 @@ class OverlayTests(unittest.TestCase):
         data = dict(step=2,total=5,mode="Position",target=-100,velocity=200,position=-50,observedAt=10)
         result,text = overlay.render(pixels,data,10)
         self.assertEqual(len(result),len(pixels))
-        self.assertIn("Mode: Position,  Target: -100",text)
+        self.assertIn("Mode: Position,  Target: -100 10⁻³ rev",text)
         self.assertEqual(result[:1280*3],pixels[:1280*3])
         top = (720-overlay.strip_height)*1280*3
         self.assertEqual(result[top:top+3],bytes(overlay.blue))
@@ -24,5 +24,5 @@ class OverlayTests(unittest.TestCase):
         overlay=VideoOverlay(640,400)
         data=dict(step=1,total=2,mode="Velocity",target=500,velocity=450,position=100,observedAt=10)
         text=overlay.label(data,12)
-        self.assertIn("Target: 500",text)
-        self.assertIn("Current Velocity: —,  Current Position: —",text)
+        self.assertIn("Target: 500 RPM",text)
+        self.assertIn("Current Velocity: — RPM,  Current Position: — 10⁻³ rev",text)

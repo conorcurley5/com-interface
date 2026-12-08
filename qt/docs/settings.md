@@ -5,21 +5,35 @@ sections and child categories. The selected category's controls appear on the ri
 
 | Section | Categories |
 | --- | --- |
-| Instrument | Connection, Software update, Module firmware |
+| Instrument | Connection, Notifications, Software update, Module firmware |
 | Drive | Velocity, Position, Homing |
 | Network | Wi-Fi, Connection status |
 | Display | Brightness, Idle dimming, Screen |
 | Activity | Drive health, Event log |
 | Camera | Connection, Frontend, Basic, Profiles, Advanced |
 
+Motion values use the commissioned Festo factor-group units throughout Control,
+Recipes, Drive settings and recorded-video telemetry: velocity in **RPM**, position
+in **10⁻³ rev** (1000 position units = one revolution), and acceleration/deceleration
+in **RPM/s**. The labels describe the existing values; no numeric conversion is
+applied by the frontend.
+
 Main navigation uses sliders, route, hard-drive and settings icons; the
 notifications control uses a bell. Section icons are computer (Instrument), engine
 (Drive), Wi-Fi (Network), monitor (Display), heart (Activity) and camera (Camera).
 
 New notifications briefly appear as toasts, then remain in notification history.
-Toasts can be dismissed or opened in the notification center. Bursts are queued;
+Toasts dismiss automatically after **3 seconds** by default. A countdown bar shows
+the remaining display time. Toasts can also be dismissed or opened in the notification center. Bursts are queued;
 existing event history is not replayed as toasts when the console starts. Repeated
 snapshots of the same connection/controller error do not generate repeat alerts.
+
+**Instrument → Notifications** controls all popups, information/warning/error
+popups individually, auto-dismiss duration (1–60 seconds), the countdown bar and
+pausing the timer while hovered. Hover pause is off by default. The page includes
+a test popup and Reset defaults. Changes save automatically to
+`/var/lib/rcom/notifications.json` and apply immediately. Filtering popups keeps
+their messages in notification history; enabling a type does not replay old popups.
 
 Connection and Drive edits share one draft across both sections and are only
 applied by **Save instrument** or **Save drive**. Section/category selection is retained while visiting other
@@ -33,9 +47,9 @@ See [Storage setup](storage.md) for USB mounting permissions.
 
 ## Standstill detection
 
-**Drive → Velocity** includes **Standstill tolerance (drive units)** and
-**Standstill settling time (ms)**, defaulting to ±5 units and 1000 ms. With the
-drive configured in rpm, this accepts stationary speed noise such as −3…+3 rpm.
+**Drive → Velocity** includes **Standstill tolerance**, displayed in RPM, and
+**Standstill settling time (ms)**, defaulting to ±5 RPM and 1000 ms. This accepts
+stationary velocity noise such as −3…+3 RPM.
 Choose values appropriate to the instrument; a speed inside this band is treated
 as reported standstill, not proof of physical zero speed.
 

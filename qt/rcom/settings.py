@@ -11,6 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .config import save_json
+from .notifications import NotificationSettings
 from .storage import StorageSettings
 from .serial_ports import SerialPorts
 from .software_update import SoftwareUpdates
@@ -236,12 +237,13 @@ class DisplaySettings:
 
 
 class HostSettings:
-    actions = {"settings_refresh", "serial_refresh", "network_scan", "network_connect", "network_disconnect", "network_radio", "display_save"} | StorageSettings.actions | SoftwareUpdates.actions | FirmwareUpdates.actions
+    actions = {"settings_refresh", "serial_refresh", "network_scan", "network_connect", "network_disconnect", "network_radio", "display_save", "notifications_save"} | StorageSettings.actions | SoftwareUpdates.actions | FirmwareUpdates.actions
 
     def __init__(self, data, controller=None):
         self.network = NetworkSettings()
         self.serial = SerialPorts()
         self.display = DisplaySettings(data / "display.json")
+        self.notifications = NotificationSettings(data / "notifications.json")
         self.storage = StorageSettings(data, controller, run_command)
         self.updates = SoftwareUpdates(run_command, controller)
         self.firmware = FirmwareUpdates(data, controller)
@@ -252,6 +254,7 @@ class HostSettings:
 
     def snapshot(self):
         return dict(network=self.network.state, display=self.display.state,
+                    notifications=self.notifications.state,
                     serial=self.serial.state,
                     storage=self.storage.state,
                     updates=self.updates.state,
@@ -296,6 +299,9 @@ class HostSettings:
             await asyncio.sleep(15)
 
     def dispatch(self, message):
+        if message.get("action") == "notifications_save":
+            self.notifications.save(message.get("notifications"))
+            return dict(accepted=True)
         if message.get("action") in self.firmware.actions:
             if message.get("action") == "firmware_prepare" and (self.storage.state["busy"] or self.updates.state["busy"]):
                 raise ValueError("Wait for the storage operation or software update to finish")

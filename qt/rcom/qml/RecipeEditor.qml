@@ -142,10 +142,11 @@ Rectangle {
                         Text { text: row.modelData.kind==="speed" ? "Velocity" : "Position"; color: Theme.muted; font.pixelSize: 13 }
                     TouchField {
                         objectName: "recipeStepValue"+row.index
-                        value: String(row.modelData.value===undefined ? 0 : row.modelData.value); unit: "units"; Layout.fillWidth: true; implicitWidth: 180; implicitHeight: 54; valuePixelSize: 22; enabled: !root.saving
+                        value: String(row.modelData.value===undefined ? 0 : row.modelData.value); unit: row.modelData.kind==="speed" ? control.motionUnits.velocity : control.motionUnits.position; Layout.fillWidth: true; implicitWidth: 180; implicitHeight: 54; valuePixelSize: 22; enabled: !root.saving
                         onClicked: {
                             var idx=row.index; var speed=row.modelData.kind==="speed"
-                            control.number(speed ? "Velocity" : "Position",row.modelData.value,speed ? -control.config.max_speed : control.config.min_position,speed ? control.config.max_speed : control.config.max_position,true,function(v){root.update(idx,"value",v)})
+                            var title=(speed ? "Velocity" : "Position")+" ("+unit+")"
+                            control.number(title,row.modelData.value,speed ? -control.config.max_speed : control.config.min_position,speed ? control.config.max_speed : control.config.max_position,true,function(v){root.update(idx,"value",v)})
                         }
                     }
                     }
@@ -175,11 +176,11 @@ Rectangle {
                                 Text { text: parameter.modelData.label; color: Theme.muted; font.pixelSize: 13 }
                                 TouchField {
                                     objectName: "recipeStep_"+parameter.modelData.key+row.index
-                                    value: String(root.profileValue(row.modelData,parameter.modelData.key)); unit: "drive units"
+                                    value: String(root.profileValue(row.modelData,parameter.modelData.key)); unit: parameter.modelData.key==="position_velocity" ? control.motionUnits.velocity : control.motionUnits.acceleration
                                     Layout.fillWidth: true; implicitWidth: 160; implicitHeight: 54; valuePixelSize: 22; enabled: !root.saving
                                     onClicked: {
                                         var idx=row.index; var key=parameter.modelData.key
-                                        control.number(parameter.modelData.label,root.profileValue(row.modelData,key),1,key==="position_velocity" ? control.config.max_speed : 2147483647,true,function(v){root.update(idx,key,v)})
+                                        control.number(parameter.modelData.label+" ("+unit+")",root.profileValue(row.modelData,key),1,key==="position_velocity" ? control.config.max_speed : 2147483647,true,function(v){root.update(idx,key,v)})
                                     }
                                 }
                             }

@@ -16,7 +16,7 @@ Panel {
         if(!control.data.configWritable) return "Instrument settings storage is unavailable."
         if(control.data.stopping) return "Waiting for the motor to stop and zero velocity to be verified."
         if(control.available && control.reportedMoving)
-            return "Stop the motor before saving instrument settings. Actual velocity: "+control.status.velocityActual+"."
+            return "Stop the motor before saving instrument settings. Actual velocity: "+control.status.velocityActual+" "+control.motionUnits.velocity+"."
         if(control.available && control.standstillPending) return "Waiting for the reported velocity to settle within the standstill tolerance."
         if(control.data.busy || control.status.busy) return "Wait for the current instrument operation to finish before saving."
         return ""
@@ -38,21 +38,21 @@ Panel {
     property var fields: [
         {key:"port",label:"Serial port",group:"Connection"},
         {key:"baud",label:"Serial baud rate",group:"Connection",low:1,high:2147483647},
-        {key:"max_speed",label:"Maximum velocity",group:"Velocity",low:1,high:32768},
-        {key:"acceleration",label:"Acceleration",group:"Velocity",low:1,high:2147483647},
-        {key:"deceleration",label:"Deceleration",group:"Velocity",low:1,high:2147483647},
-        {key:"quick_stop_deceleration",label:"Quick stop deceleration",group:"Velocity",low:1,high:2147483647},
-        {key:"standstill_tolerance",label:"Standstill tolerance (drive units)",group:"Velocity",low:0,high:100},
+        {key:"max_speed",label:"Maximum velocity",unit:control.motionUnits.velocity,group:"Velocity",low:1,high:32768},
+        {key:"acceleration",label:"Acceleration",unit:control.motionUnits.acceleration,group:"Velocity",low:1,high:2147483647},
+        {key:"deceleration",label:"Deceleration",unit:control.motionUnits.acceleration,group:"Velocity",low:1,high:2147483647},
+        {key:"quick_stop_deceleration",label:"Quick stop deceleration",unit:control.motionUnits.acceleration,group:"Velocity",low:1,high:2147483647},
+        {key:"standstill_tolerance",label:"Standstill tolerance",unit:control.motionUnits.velocity,group:"Velocity",low:0,high:100},
         {key:"standstill_settle_ms",label:"Standstill settling time (ms)",group:"Velocity",low:100,high:10000},
-        {key:"min_position",label:"Minimum position",group:"Position",low:-2147483648,high:2147483647},
-        {key:"max_position",label:"Maximum position",group:"Position",low:-2147483648,high:2147483647},
-        {key:"position_velocity",label:"Positioning velocity",group:"Position",low:1,high:32768},
+        {key:"min_position",label:"Minimum position",unit:control.motionUnits.position,group:"Position",low:-2147483648,high:2147483647},
+        {key:"max_position",label:"Maximum position",unit:control.motionUnits.position,group:"Position",low:-2147483648,high:2147483647},
+        {key:"position_velocity",label:"Positioning velocity",unit:control.motionUnits.velocity,group:"Position",low:1,high:32768},
         {key:"position_timeout",label:"Position timeout (seconds)",group:"Position",low:1,high:600},
         {key:"homing_method",label:"Homing method",group:"Homing",low:-128,high:127,nullable:true},
-        {key:"homing_offset",label:"Homing offset",group:"Homing",low:-2147483648,high:2147483647},
-        {key:"homing_switch_speed",label:"Switch search velocity",group:"Homing",low:1,high:2147483647},
-        {key:"homing_zero_speed",label:"Zero search velocity",group:"Homing",low:1,high:2147483647},
-        {key:"homing_acceleration",label:"Homing acceleration",group:"Homing",low:1,high:2147483647},
+        {key:"homing_offset",label:"Homing offset",unit:control.motionUnits.position,group:"Homing",low:-2147483648,high:2147483647},
+        {key:"homing_switch_speed",label:"Switch search velocity",unit:control.motionUnits.velocity,group:"Homing",low:1,high:2147483647},
+        {key:"homing_zero_speed",label:"Zero search velocity",unit:control.motionUnits.velocity,group:"Homing",low:1,high:2147483647},
+        {key:"homing_acceleration",label:"Homing acceleration",unit:control.motionUnits.acceleration,group:"Homing",low:1,high:2147483647},
         {key:"homing_timeout",label:"Homing timeout (seconds)",group:"Homing",low:1,high:600}
     ]
     function reset() {
@@ -111,7 +111,7 @@ Panel {
     ColumnLayout {
         anchors.fill: parent; anchors.margins: 20; spacing: 12
         Text {
-            text: ({connection:"Select the controller serial port and baud rate.",velocity:"Velocity and acceleration limits in drive units.",position:"Absolute position limits, profile velocity and timeout.",homing:"Homing method, offset and search settings."})[root.category]
+            text: ({connection:"Select the controller serial port and baud rate.",velocity:"Velocity in "+control.motionUnits.velocity+"; acceleration and deceleration in "+control.motionUnits.acceleration+".",position:"Position in "+control.motionUnits.position+" (1000 = one revolution); profile velocity in "+control.motionUnits.velocity+".",homing:"Homing method, offset in "+control.motionUnits.position+", search velocity in "+control.motionUnits.velocity+" and acceleration in "+control.motionUnits.acceleration+"."})[root.category]
             color: Theme.muted; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true
         }
         Flickable {
@@ -138,10 +138,11 @@ Panel {
                                 visible: modelData.key!=="port"
                                 Layout.fillWidth: true; implicitHeight: 52; valuePixelSize: 20
                                 value: root.draft[modelData.key]===null ? "Not commissioned" : String(root.draft[modelData.key]===undefined ? "—" : root.draft[modelData.key])
+                                unit: modelData.unit || ""
                                 enabled: backend.serviceConnected && !root.saving && !control.data.configSaving
                                 onClicked: {
                                     var field=modelData
-                                    control.number(field.label,root.draft[field.key]===null ? 0 : root.draft[field.key],field.low,field.high,true,function(value){root.update(field.key,value)})
+                                    control.number(field.label+(field.unit ? " ("+field.unit+")" : ""),root.draft[field.key]===null ? 0 : root.draft[field.key],field.low,field.high,true,function(value){root.update(field.key,value)})
                                 }
                             }
                             ActionButton {
