@@ -153,6 +153,72 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cached.read_text(), "installed package")
         self.assertEqual(sum("clone" in call for call in self.calls), 2)
 
+    async def test_cancel_preparation_waits_for_cleanup_keeps_cache_and_allows_retry(self):
+        started = asyncio.Event()
+        cleanup_started = asyncio.Event()
+        finish_cleanup = asyncio.Event()
+        cached = self.updater.root / "platformio" / "packages" / "toolchain-fixture" / "compiler"
+        cached.parent.mkdir(parents=True)
+        cached.write_text("installed package")
+        runner = self.updater.runner
+
+        async def downloading(*args, **kwargs):
+            if args[0] != self.pio:
+                return await runner(*args, **kwargs)
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cleanup_started.set()
+                await finish_cleanup.wait()
+
+        self.updater.runner = downloading
+        self.updater.dispatch(dict(action="firmware_prepare", physicalStopped=True))
+        await asyncio.wait_for(started.wait(), 1)
+        preparation = self.updater.task
+        self.updater.dispatch(dict(action="firmware_cancel"))
+        await asyncio.wait_for(cleanup_started.wait(), 1)
+        self.assertEqual(self.updater.state["phase"], "cancelling")
+        self.assertTrue(self.updater.state["busy"])
+        self.assertTrue(self.updater.state["active"])
+        self.assertEqual(self.controller.maintenance, "firmware")
+        with self.assertRaises(ValueError):
+            self.updater.dispatch(dict(action="firmware_prepare", physicalStopped=True))
+        finish_cleanup.set()
+        await self.updater.task
+        self.assertTrue(preparation.cancelled())
+        self.assertEqual(self.updater.state["phase"], "cancelled")
+        self.assertFalse(self.updater.state["active"])
+        self.assertFalse(self.updater.state["busy"])
+        self.assertEqual(self.updater.state["error"], "")
+        self.assertEqual(self.controller.maintenance, "")
+        self.assertFalse(self.device.suspended)
+        self.assertEqual(cached.read_text(), "installed package")
+        self.assertFalse(any("upload" in call for call in self.calls))
+        self.updater.runner = runner
+        await self.prepared()
+        self.assertEqual(cached.read_text(), "installed package")
+
+    async def test_preparation_can_be_cancelled_before_task_starts(self):
+        self.updater.dispatch(dict(action="firmware_prepare", physicalStopped=True))
+        self.updater.dispatch(dict(action="firmware_cancel"))
+        await self.updater.task
+        self.assertEqual(self.updater.state["phase"], "cancelled")
+        self.assertFalse(self.updater.state["active"])
+        self.assertFalse(self.calls)
+
+    async def test_cancel_is_refused_outside_preparation(self):
+        with self.assertRaisesRegex(ValueError, "Only firmware download/build"):
+            self.updater.dispatch(dict(action="firmware_cancel"))
+        await self.prepared()
+        for phase in ("bootloader", "flashing", "reset", "reconnecting"):
+            with self.subTest(phase=phase):
+                self.updater.change(phase=phase)
+                with self.assertRaisesRegex(ValueError, "Only firmware download/build"):
+                    self.updater.dispatch(dict(action="firmware_cancel"))
+                self.assertTrue(self.device.suspended)
+                self.assertEqual(self.controller.maintenance, "firmware")
+
     async def test_failed_controlled_stop_never_downloads_or_releases_serial(self):
         self.controller.online = True
         self.controller.stop.side_effect = DeviceError("No confirmed stop")
@@ -216,6 +282,24 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
             await self.controller.dispatch(dict(action="speed", value=100))
         with self.assertRaisesRegex(DeviceError, "physical stop"):
             await self.controller.dispatch(dict(action="stop"))
+        await settings.close()
+
+    async def test_host_allows_wifi_recovery_during_preparation_and_flashing(self):
+        settings = HostSettings(self.root, self.controller)
+        settings.firmware = self.updater
+        settings.network.action = AsyncMock()
+        await self.prepared()
+        for phase in ("preparing", "flashing"):
+            self.updater.change(phase=phase, busy=True)
+            for action in ("network_scan", "network_connect", "network_disconnect", "network_radio"):
+                with self.subTest(phase=phase, action=action):
+                    request = dict(action=action, interface="wlan0")
+                    self.assertTrue(settings.dispatch(request)["accepted"])
+                    await settings.task
+                    settings.network.action.assert_awaited_with(action, request)
+                    self.assertTrue(self.updater.state["active"])
+                    self.assertEqual(self.controller.maintenance, "firmware")
+                    self.assertTrue(self.device.suspended)
         await settings.close()
 
     async def test_timeout_terminates_uploader_process_group(self):

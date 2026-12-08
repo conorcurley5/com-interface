@@ -5,7 +5,7 @@ import json
 import tempfile
 import time
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -78,6 +78,19 @@ class ProtocolTests(unittest.TestCase):
                         step = dict(kind=kind, value=0, duration=1, **{field: value})
                         validate_recipe(dict(name="Invalid profile", steps=[step]), Config())
 
+    def test_recipe_imaging_defaults_roundtrip_and_validation(self):
+        with tempfile.TemporaryDirectory() as path:
+            store = RecipeStore(Path(path), Config())
+            saved = store.save(dict(name="Imaging", imaging={}, steps=[dict(kind="stop")]))
+            self.assertEqual(saved["imaging"], dict(trigger_mode="On", exposure_time=100))
+            self.assertEqual(store.get(saved["id"]), saved)
+            saved["imaging"] = dict(trigger_mode="Off", exposure_time=250.5)
+            self.assertEqual(store.save(saved)["imaging"], saved["imaging"])
+        for imaging in (None, [], dict(trigger_mode="Bad"), dict(exposure_time=0),
+                        dict(exposure_time=True), dict(exposure_time=float("nan"))):
+            with self.subTest(imaging=imaging), self.assertRaises(ValueError):
+                validate_recipe(dict(name="Bad", imaging=imaging, steps=[dict(kind="stop")]), Config())
+
 
 class ControllerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -132,6 +145,105 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.controller.run["step"],4)
         self.assertEqual(self.controller.device.state["targetVelocity"],0)
         self.assertLessEqual(abs(self.controller.status["velocityActual"]),1)
+
+    async def test_consecutive_speed_steps_never_stop_between_targets(self):
+        recipe = validate_recipe(dict(name="Direct speed transitions", steps=[
+            dict(kind="speed", value=100, duration=0.1, acceleration=100, deceleration=200),
+            dict(kind="speed", value=200, duration=0.1, acceleration=300, deceleration=400)]), self.config)
+        self.calls.clear()
+        await self.controller.run_recipe(recipe)
+        targets = [i for i, (cmd, _) in enumerate(self.calls) if cmd == "set_velocity"]
+        between = [cmd for cmd, _ in self.calls[targets[0]+1:targets[1]]]
+        self.assertNotIn("stop", between)
+        self.assertIn("configure_velocity", between)
+        self.assertEqual([cmd for cmd, _ in self.calls].count("stop"), 2)
+
+    async def test_wait_stops_before_starting_its_timer(self):
+        recipe = validate_recipe(dict(name="Stationary wait", steps=[dict(kind="speed", value=100, duration=0.1),
+            dict(kind="wait", duration=0.1), dict(kind="speed", value=200, duration=0.1)]), self.config)
+        hold = self.controller.hold
+        async def observed(duration):
+            if self.controller.run["step"] == 2:
+                self.assertEqual(self.controller.device.state["targetVelocity"], 0)
+                self.assertTrue(self.controller.standstill.snapshot()["settled"])
+            await hold(duration)
+        with patch.object(self.controller, "hold", side_effect=observed):
+            await self.controller.run_recipe(recipe)
+
+    def imaging_session(self):
+        async def watch():
+            await asyncio.Future()
+        return SimpleNamespace(start=AsyncMock(), finish=AsyncMock(), watch=watch)
+
+    async def test_imaging_starts_before_motion_and_finishes_after_verified_stop(self):
+        c = self.controller
+        recipe = validate_recipe(dict(name="Video", imaging={}, steps=[dict(kind="speed", value=100, duration=0.1)]), self.config)
+        session = self.imaging_session()
+        async def start(*args):
+            self.assertFalse(any(cmd == "set_velocity" for cmd, _ in self.calls))
+        async def finish(outcome):
+            self.assertEqual(outcome, "completed")
+            self.assertTrue(c.standstill.snapshot()["settled"])
+        session.start.side_effect, session.finish.side_effect = start, finish
+        self.calls.clear()
+        with patch("rcom.controller.RecipeImaging", return_value=session):
+            await c.run_recipe(recipe)
+        session.start.assert_awaited_once_with(recipe, True)
+        session.finish.assert_awaited_once_with("completed")
+        self.assertEqual(c.run["state"], "completed")
+
+    async def test_imaging_setup_failure_prevents_motion(self):
+        c = self.controller
+        recipe = validate_recipe(dict(name="Video", imaging={}, steps=[dict(kind="speed", value=100, duration=0.1)]), self.config)
+        session = self.imaging_session()
+        session.start.side_effect = ValueError("FFmpeg missing")
+        self.calls.clear()
+        with patch("rcom.controller.RecipeImaging", return_value=session):
+            await c._execute("run_recipe", lambda: c.run_recipe(recipe))
+        self.assertFalse(any(cmd == "set_velocity" for cmd, _ in self.calls))
+        self.assertEqual(c.run["state"], "faulted")
+        session.finish.assert_awaited_once_with("failed")
+
+    async def test_stop_reaches_motor_before_waiting_for_video_cleanup(self):
+        c = self.controller
+        recipe = validate_recipe(dict(name="Video", imaging={}, steps=[dict(kind="speed", value=100, duration=20)]), self.config)
+        session = self.imaging_session()
+        cleanup, release = asyncio.Event(), asyncio.Event()
+        async def finish(outcome):
+            cleanup.set()
+            await release.wait()
+        session.finish.side_effect = finish
+        with patch("rcom.controller.RecipeImaging", return_value=session):
+            c.operation = asyncio.create_task(c.run_recipe(recipe))
+            for _ in range(300):
+                if c.device.state["targetVelocity"] == 100:
+                    break
+                await asyncio.sleep(0.01)
+            self.assertEqual(c.device.state["targetVelocity"], 100)
+            stop = asyncio.create_task(c.stop())
+            try:
+                await asyncio.wait_for(cleanup.wait(), 2)
+                self.assertEqual(c.device.state["targetVelocity"], 0)
+            finally:
+                release.set()
+                await stop
+        self.assertEqual(c.run["state"], "cancelled")
+        session.finish.assert_awaited_once_with("cancelled")
+
+    async def test_recording_failure_stops_an_active_recipe(self):
+        c = self.controller
+        recipe = validate_recipe(dict(name="Video", imaging={}, steps=[dict(kind="speed", value=100, duration=20)]), self.config)
+        session = self.imaging_session()
+        async def fail():
+            while c.device.state["targetVelocity"] != 100:
+                await asyncio.sleep(0.01)
+            raise ValueError("Recording disk full")
+        session.watch = fail
+        with patch("rcom.controller.RecipeImaging", return_value=session):
+            await c._execute("run_recipe", lambda: c.run_recipe(recipe))
+        self.assertEqual(c.device.state["targetVelocity"], 0)
+        self.assertEqual(c.run["state"], "faulted")
+        session.finish.assert_awaited_once_with("failed")
 
     async def test_recipe_applies_profiles_for_consecutive_steps_and_legacy_defaults(self):
         c = self.controller

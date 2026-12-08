@@ -32,6 +32,12 @@ Panel {
                 enabled: backend.serviceConnected && Boolean(root.firmware.available) && !root.firmware.busy && !root.moving && !root.control.standstillPending && !Boolean((root.control.hostSettings.updates || {}).busy) && !root.control.storageSettings.busy
                 onClicked: root.control.confirm("Prepare module firmware update?", "Confirm the instrument is physically stopped. Instrument control will be locked during the update. Once the module enters bootloader mode, software Stop is unavailable; physical emergency stopping remains independent.", "Instrument stopped — continue", function(){root.control.send("firmware_prepare",{physicalStopped:true})})
             }
+            ActionButton {
+                objectName: "firmwareCancelButton"; text: "Cancel download/build"
+                visible: Boolean(root.firmware.active) && (root.firmware.phase==="preparing" || root.firmware.phase==="cancelling")
+                enabled: backend.serviceConnected && root.firmware.phase==="preparing" && !root.firmware.serialPaused
+                onClicked: root.control.send("firmware_cancel")
+            }
             ColumnLayout {
                 visible: root.choosing; Layout.fillWidth: true; spacing: 12
                 Text { objectName: "firmwareBootInstructions"; text: "1. Press and hold RST + BOOT together.\n2. Release RST first, keeping BOOT held.\n3. Release BOOT.\n4. Refresh devices and select the RCOM module below."; color: Theme.text; font.pixelSize: 17; lineHeight: 1.25; wrapMode: Text.WordWrap; Layout.fillWidth: true }

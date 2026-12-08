@@ -291,7 +291,10 @@ class HostSettings:
             if message.get("action") == "firmware_prepare" and (self.storage.state["busy"] or self.updates.state["busy"]):
                 raise ValueError("Wait for the storage operation or software update to finish")
             return self.firmware.dispatch(message)
-        if self.firmware.state["active"]:
+        # Network access is needed to recover an interrupted dependency download.
+        # These actions do not access the reserved module serial port or staging.
+        network_actions = {"network_scan", "network_connect", "network_disconnect", "network_radio"}
+        if self.firmware.state["active"] and message.get("action") not in network_actions:
             raise ValueError("Finish the module firmware update first")
         if message.get("action") in self.updates.actions:
             if self.storage.state["busy"]:

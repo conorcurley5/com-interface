@@ -14,6 +14,7 @@ Environment=PYTHONUNBUFFERED=1
 Environment=RCOM_CONFIG=/etc/rcom/config.json
 Environment=RCOM_DATA=/var/lib/rcom
 Environment=RCOM_SOCKET=/run/rcom/control.sock
+Environment=RCOM_CAMERA_SOCKET=/run/rcom-camera/camera.sock
 RuntimeDirectory=rcom
 RuntimeDirectoryMode=0750
 StateDirectory=rcom

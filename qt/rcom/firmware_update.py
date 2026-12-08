@@ -47,7 +47,7 @@ def port_identity(port):
 
 
 class FirmwareUpdates:
-    actions = {"firmware_prepare", "firmware_ports", "firmware_flash", "firmware_reconnect", "firmware_exit"}
+    actions = {"firmware_prepare", "firmware_cancel", "firmware_ports", "firmware_flash", "firmware_reconnect", "firmware_exit"}
 
     def __init__(self, data, controller, config=Path("/etc/rcom/firmware.json"), pio=PIO,
                  discover=enumerate_ports, runner=None):
@@ -236,6 +236,24 @@ class FirmwareUpdates:
 
     def dispatch(self, message):
         action = message["action"]
+        if action == "firmware_cancel":
+            if not self.state["active"] or self.state["phase"] != "preparing" or self.state["serialPaused"]:
+                raise ValueError("Only firmware download/build can be cancelled; wait for flashing or reconnection to finish")
+            preparation = self.task
+            self.change(phase="cancelling", busy=True, message="Cancelling firmware download/build…")
+            if preparation and not preparation.done():
+                preparation.cancel()
+
+            async def cancel_preparation():
+                if preparation:
+                    # The command runner terminates its process group before the
+                    # instrument reservation can be released or a retry accepted.
+                    await asyncio.gather(preparation, return_exceptions=True)
+                self.finish("cancelled", "Firmware download/build cancelled. Completed packages are kept for the next attempt.")
+                self.change(error="")
+
+            self.task = asyncio.create_task(cancel_preparation())
+            return dict(accepted=True)
         if self.task and not self.task.done():
             raise ValueError("Wait for the current firmware operation to finish")
         if action == "firmware_exit":
@@ -255,7 +273,7 @@ class FirmwareUpdates:
             self.session_config = dict(self.values)
             self.change(active=True, busy=True, phase="preparing", error="", log="", ports=[], commit="", sessionConfig=self.session_config, message="Preparing firmware update…")
             self.controller.maintenance = "firmware"
-            work = self.prepare()
+            work = self.prepare
         elif action in {"firmware_ports", "firmware_flash"}:
             if self.state["phase"] not in {"bootloader", "flash_failed"} or not self.state["active"]:
                 raise ValueError("Download and build the firmware before selecting a bootloader device")
@@ -264,20 +282,21 @@ class FirmwareUpdates:
             if action == "firmware_flash" and not any(p["id"] == message.get("portId") for p in self.state["ports"]):
                 raise ValueError("Select the RCOM module from the refreshed device list")
             self.change(busy=True, phase="flashing" if action == "firmware_flash" else "bootloader", error="")
-            work = self.flash(message.get("portId")) if action == "firmware_flash" else self.ports()
+            work = (lambda: self.flash(message.get("portId"))) if action == "firmware_flash" else self.ports
         elif action == "firmware_reconnect":
             if self.state["phase"] != "reset":
                 raise ValueError("Flash the module before reconnecting")
             self.change(busy=True, phase="reconnecting", error="")
-            work = self.reconnect()
+            work = self.reconnect
         else:
             raise ValueError("Unknown firmware update action")
 
         async def perform():
             try:
-                await work
+                await work()
             except asyncio.CancelledError:
-                self.change(busy=False, error="Firmware operation interrupted. No automatic flash retry was attempted.")
+                if self.state["phase"] != "cancelling":
+                    self.change(busy=False, error="Firmware operation interrupted. No automatic flash retry was attempted.")
                 raise
             except (OSError, RuntimeError, ValueError, asyncio.TimeoutError) as exc:
                 error = str(exc)[:1000] or "Firmware operation timed out; see the update log."

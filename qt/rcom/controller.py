@@ -10,6 +10,7 @@ from .config import Config, save_json
 from .protocol import DeviceError
 from .standstill import Standstill
 from .recipes import RecipeStore, number, validate_recipe
+from .recipe_imaging import RecipeImaging
 
 LOG = logging.getLogger(__name__)
 
@@ -297,6 +298,50 @@ class Controller:
         self.run = dict(state="running", name=recipe["name"], step=0,
                         recipeId=recipe["id"], total=len(recipe["steps"]), elapsed=0, started=time.monotonic())
         self.event("info", f"Recipe started: {recipe['name']}")
+        session = RecipeImaging() if "imaging" in recipe else None
+        motion = watcher = None
+        outcome = "failed"
+        try:
+            if session:
+                await session.start(recipe, bool(self.device.simulated))
+                motion = asyncio.create_task(self._run_recipe_steps(recipe))
+                watcher = asyncio.create_task(session.watch())
+                done, _ = await asyncio.wait((motion, watcher), return_when=asyncio.FIRST_COMPLETED)
+                if watcher in done:
+                    await watcher
+                await motion
+            else:
+                await self._run_recipe_steps(recipe)
+            outcome = "completed"
+        except BaseException as exc:
+            outcome = "cancelled" if isinstance(exc, asyncio.CancelledError) else "failed"
+            if motion:
+                if not motion.done():
+                    motion.cancel()
+                await asyncio.gather(motion, return_exceptions=True)
+            # Issue the motion stop before waiting for a video encoder or camera
+            # settings restoration, including cancellation during camera setup.
+            try:
+                await self.device.request("stop", priority=True)
+            except (DeviceError, OSError):
+                pass
+            raise
+        finally:
+            if watcher:
+                watcher.cancel()
+                await asyncio.gather(watcher, return_exceptions=True)
+            if session:
+                try:
+                    await session.finish(outcome)
+                except Exception as exc:
+                    self.event("error", "Recipe imaging cleanup failed: "+str(exc))
+                    if outcome == "completed":
+                        raise
+        self.run["elapsed"] = round(time.monotonic()-self.run["started"], 1)
+        self.run["state"] = "completed"
+        self.event("info", f"Recipe completed: {recipe['name']}")
+
+    async def _run_recipe_steps(self, recipe):
         for index, step in enumerate(recipe["steps"]):
             self.run["step"] = index + 1
             kind = step["kind"]
@@ -314,8 +359,6 @@ class Controller:
                         raise DeviceError("Target speed was not reached within 60 seconds")
                     await asyncio.sleep(0.1)
                 await self.hold(step["duration"])
-                await self.device.request("stop", priority=True)
-                await self.wait_stopped()
             elif kind == "position":
                 await self.position(step["value"], acceleration=step.get("acceleration"),
                                     deceleration=step.get("deceleration"), position_velocity=step.get("position_velocity"))
@@ -323,12 +366,11 @@ class Controller:
                 await self.device.request("stop", priority=True)
                 await self.wait_stopped()
             elif kind == "wait":
+                await self.device.request("stop", priority=True)
+                await self.wait_stopped()
                 await self.hold(step["duration"])
         await self.device.request("stop", priority=True)
         await self.wait_stopped()
-        self.run["elapsed"] = round(time.monotonic()-self.run["started"], 1)
-        self.run["state"] = "completed"
-        self.event("info", f"Recipe completed: {recipe['name']}")
 
     async def hold(self, duration):
         deadline = time.monotonic() + duration

@@ -48,6 +48,7 @@ class VideoRecorder:
             self.captured += 1
 
     def run(self):
+        deadline = self.started
         try:
             while not self.stop.is_set():
                 with self.lock:
@@ -55,7 +56,8 @@ class VideoRecorder:
                 self.process.stdin.write(pixels)
                 self.process.stdin.flush()
                 self.frames += 1
-                self.stop.wait(max(0, self.started+self.frames/self.fps-time.monotonic()))
+                deadline = max(deadline+1/self.fps, time.monotonic())
+                self.stop.wait(max(0, deadline-time.monotonic()))
         except (OSError, ValueError) as exc:
             self.error = f"Video encoder failed: {exc}"
         finally:

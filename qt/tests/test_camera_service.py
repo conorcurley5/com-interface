@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 from rcom.camera import CameraWorker
 from rcom.camera_daemon import serve
+from rcom.recipe_imaging import RecipeImaging
+from test_recipe_imaging import Recorder
 
 
 class Writer:
@@ -27,6 +29,20 @@ class Writer:
         await asyncio.sleep(0)
     def close(self):
         self.closed = True
+
+
+class PipeWriter:
+    def __init__(self, peer):
+        self.peer = peer
+    def write(self, data):
+        self.peer.feed_data(data)
+    async def drain(self):
+        await asyncio.sleep(0)
+    def close(self):
+        if not self.peer.at_eof():
+            self.peer.feed_eof()
+    async def wait_closed(self):
+        pass
 
 
 class ServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -100,6 +116,44 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         messages = [json.loads(line) for line in writer.data.splitlines()]
         features = next(m["features"] for m in messages if m.get("features"))
         self.assertIn("DeviceUserID", [f["name"] for f in features])
+
+    async def test_recipe_client_records_independently_of_display_connection(self):
+        server_reader, client_reader = asyncio.StreamReader(), asyncio.StreamReader()
+        client_writer, server_writer = PipeWriter(server_reader), PipeWriter(client_reader)
+        async def connect(*args, **kwargs):
+            return client_reader, client_writer
+        server_task = asyncio.create_task(self.callbacks[self.path](server_reader, server_writer))
+        session = RecipeImaging(self.path)
+        with patch("rcom.recipe_imaging.asyncio.open_unix_connection", side_effect=connect), \
+                patch("rcom.camera.VideoRecorder", side_effect=Recorder), \
+                patch.object(self.worker.backend, "features", side_effect=AssertionError("No discovery during recording")):
+            try:
+                await session.start(dict(id="test", name="Video", imaging=dict(trigger_mode="Off", exposure_time=100)), True)
+                self.assertTrue(self.worker.snapshot()["recording"]["active"])
+                reader, writer = asyncio.StreamReader(), Writer()
+                reader.feed_eof()
+                await self.callbacks[self.path](reader, writer)
+                self.assertTrue(self.worker.snapshot()["recording"]["active"])
+                await session.finish("completed")
+                self.assertFalse(self.worker.snapshot()["recording"]["active"])
+                self.assertEqual(self.worker.backend.values["ExposureTime"], 5000)
+            finally:
+                client_writer.close()
+                await server_task
+
+    async def test_recording_owner_disconnect_finalizes_and_restores_settings(self):
+        reader, writer = asyncio.StreamReader(), Writer()
+        with patch("rcom.camera.VideoRecorder", side_effect=Recorder):
+            task = asyncio.create_task(self.callbacks[self.path](reader, writer))
+            reader.feed_data(json.dumps(dict(id=1, action="start_recording", token="b"*32,
+                simulated=True, trigger_mode="Off", exposure_time=100)).encode()+b"\n")
+            await self.until(lambda: self.worker.snapshot()["recording"]["active"])
+            reader.feed_eof()
+            await task
+        self.assertFalse(self.worker.snapshot()["recording"]["active"])
+        self.assertEqual(self.worker.backend.values["ExposureTime"], 5000)
+        metadata = next(Path(self.directory.name).glob("simulation-files/videos/*.json"))
+        self.assertEqual(json.loads(metadata.read_text())["outcome"], "controller_disconnected")
 
     async def test_invalid_command_returns_error_and_connection_survives(self):
         reader, writer = asyncio.StreamReader(), Writer()

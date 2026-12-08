@@ -22,7 +22,9 @@ In a second terminal:
 
 Use **Recover → Enable drive → Home**. Simulation is prominently identified and
 uses its own recipe directory. Create recipes with Speed, Position, Wait and Stop
-steps. All entry, including recipe naming, works with the on-screen keyboards.
+steps. New recipe and Edit open a full-screen editor. Add Step and Options
+are dropdowns beside the recipe name. Options → Imaging adds an unnumbered
+camera panel above the steps. All entry works with the on-screen keyboards.
 The UI is designed for landscape 1280×800 and also supports 1024×600. Control
 targets are generally 46–82 px high. The console can restart or close without
 terminating an executing recipe. Reopen it to reattach to the live service.
@@ -334,8 +336,20 @@ Each profile is applied before its move. Manual `speed` and `position` actions
 accept the same optional profile fields and use instrument defaults when omitted.
 The Control page starts with those defaults and allows separate edits for speed
 and position moves. Saving changed motion defaults in Settings resets these edits.
-Wait and stop steps have no profile fields. Quick-stop deceleration remains an
-instrument setting.
+Consecutive speed steps transition directly between targets; no stop is inserted
+after a speed hold. A Wait explicitly stops and verifies standstill before its
+timer starts. Position-mode changes, explicit Stop steps and the end of every run
+still stop the motor. Wait and Stop have no profile fields. Quick-stop deceleration
+remains an instrument setting.
+
+An optional recipe-level `imaging` object has `trigger_mode` (`"On"` by default)
+and `exposure_time` (100 µs by default). It records a full-resolution MP4 in
+Storage → Videos for the whole run, using the existing camera ROI and other
+settings. The previous trigger mode, exposure and acquisition state are restored
+after completion, Stop, errors or a control-service disconnect. Imaging requires
+`sudo apt install ffmpeg` on the Pi; setup failures prevent recipe motion.
+See [Camera recording](docs/camera.md#recipe-video-recording) for cadence and
+trigger behaviour.
 
 Settings actions are `save_config` (complete `config` object), `settings_refresh`,
 `network_scan`, `network_connect`, `network_disconnect`, `network_radio` and

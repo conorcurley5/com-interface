@@ -14,6 +14,7 @@ source to staging, then update the application before enabling the camera servic
 
 ```sh
 sudo rcom-update
+sudo apt install ffmpeg
 sudo /opt/rcom/.venv-os/bin/python -m pip install '/opt/rcom[camera]'
 sudo install -m 0644 /opt/rcom/deploy/90-rcom-basler-usb.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules
@@ -131,8 +132,49 @@ acquisition before executing a software trigger with the corresponding mode/sour
 Precise spindle/strobe timing belongs to the ESP32 and camera electrical I/O.
 This implementation does not add ESP32 trigger/strobe firmware or automatically
 coordinate lighting. Verify model-specific I/O levels, shutter behaviour and
-trigger rates before wiring those signals. Recording and lossless image-sequence
-capture remain separate features.
+trigger rates before wiring those signals. Lossless image-sequence capture remains a separate feature.
+
+## Recipe video recording
+
+Recipes → New recipe / Edit opens a full-screen editor. Options → Imaging adds
+an unnumbered panel above the motion steps. Its only overrides are Trigger mode
+(default **On**) and Exposure time (default **100 µs**). Sensor Width/Height/ROI,
+pixel format, gain, trigger source/selector and all other camera settings remain
+as configured. If an auto function locks exposure, disable it in camera settings
+before using a recipe exposure override; the recipe does not silently change it.
+
+Install FFmpeg once on the Pi with `sudo apt install ffmpeg`. Missing FFmpeg,
+unsupported or invalid overrides, a missing camera, or a simulation mismatch
+prevent recipe motion. The control service owns a private camera connection for
+the recording, so a console restart has no effect on recording. `RCOM_CAMERA_SOCKET`
+selects that endpoint; existing installations also discover the installed
+`/run/rcom-camera/camera.sock`. Development defaults use the same local-account
+socket as `rcom-camera`.
+
+Video uses the **full acquired image**, independent of preview dimensions, at a
+target **10 fps**. Camera conversion uses the latest image at each display tick;
+this is not lossless recording of a 90 fps sensor stream. An independent encoder
+thread holds at most one latest RGB frame, so slow encoding cannot accumulate a
+frame queue. MP4/H.264 uses wall-clock timestamps; encoder throughput can lower
+the effective frame rate. Odd sensor dimensions are padded by one pixel to suit
+H.264. No acquired image is cropped to the preview size.
+
+Recording starts before the first motion step and finishes after the final
+verified stop. With Trigger On, the existing trigger source must receive signals.
+Video is black until the first new image, then holds the most recent image between
+triggers. A JSON sidecar records the recipe, camera identity, overrides, original
+values, dimensions, duration, frame counts and completion/cancellation outcome.
+Files appear under Storage → Videos (`/var/lib/rcom/videos`); simulation uses
+`simulation-files/videos` and never writes to the real instrument's media folders.
+
+Camera parameter writes, profiles, reconnect and acquisition controls are locked
+while recording. Stop reaches the motor before waiting for encoder finalization.
+A camera/encoder failure faults the recipe and requests a controlled stop. Normal
+cancellation still finalizes a playable partial video. The camera service restores
+previous trigger/exposure values and acquisition state after recording. A small
+atomic restoration journal also allows restoration after a camera/service restart;
+recordings are never automatically resumed. Unfinished encoder files remain hidden
+until finalization succeeds.
 
 ## Development and validation
 

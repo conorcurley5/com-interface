@@ -36,6 +36,7 @@ async def serve(args):
         clients.add(writer)
         write_lock = asyncio.Lock()
         want_features = False
+        recording_owner = None
         feature_revision = -1
         def snapshot():
             nonlocal feature_revision
@@ -73,6 +74,8 @@ async def serve(args):
                         feature_revision = -1
                         await asyncio.shield(asyncio.wrap_future(worker.submit(dict(action="feature_mode", mode=mode))))
                     else:
+                        if message.get("action") == "start_recording":
+                            recording_owner = message.get("token")
                         await asyncio.shield(asyncio.wrap_future(worker.submit(message)))
                     result = dict(type="result", id=ident, ok=True)
                 except (ValueError, OSError, RuntimeError) as exc:
@@ -85,6 +88,12 @@ async def serve(args):
         finally:
             publishing.cancel()
             await asyncio.gather(publishing, return_exceptions=True)
+            if recording_owner and worker.recording_token == recording_owner:
+                try:
+                    await asyncio.shield(asyncio.wrap_future(worker.submit(dict(
+                        action="finish_recording", token=recording_owner, outcome="controller_disconnected"))))
+                except (ValueError, RuntimeError):
+                    logging.exception("Recipe recording cleanup failed")
             clients.discard(writer)
             writer.close()
 

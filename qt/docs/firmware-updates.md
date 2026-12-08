@@ -30,7 +30,11 @@ module connected to the Raspberry Pi, separately from the Qt application update.
 Software Stop is unavailable once the serial connection is released and while
 the module is in bootloader mode. Physical emergency stopping remains independent.
 Keep power and USB connected throughout flashing. The wizard cannot be closed
-during a build or flash; a failed flash leaves the port reserved so the same
+during a flash. **Cancel download/build** stops preparation, waits for its
+subprocesses to exit and releases instrument control; completed toolchain packages
+are kept for a later attempt. Wi-Fi controls remain available during the update
+so a disconnected hotspot can be reconnected from the touchscreen. Cancelling
+preparation never starts a flash. A failed flash leaves the port reserved so the same
 staged build can be retried after repeating the button sequence. Closing the flow
 resumes normal serial reconnection and requires operator recovery.
 

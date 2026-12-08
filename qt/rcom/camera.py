@@ -544,6 +544,12 @@ class CameraWorker:
     def finish_recording(self, outcome):
         recorder, self.recorder = self.recorder, None
         self.recording_token = ""
+        if recorder is None and self.recording_original is None:
+            return
+        # Publish loss of recording before potentially slow encoder finalization,
+        # so the control service can stop motion immediately on acquisition errors.
+        self.update(recording=dict(self.state["recording"], active=False,
+                                   error=recorder.error if recorder else self.state["recording"].get("error", "")))
         if self.backend:
             self.backend.record_full_resolution = False
         error = ""
@@ -619,6 +625,11 @@ class CameraWorker:
 
     def disconnect(self):
         try:
+            if self.recorder:
+                try:
+                    self.finish_recording("interrupted")
+                except Exception as exc:
+                    self.update(error=str(exc))
             if self.backend:
                 self.backend.close()
         except Exception as exc:
@@ -635,6 +646,19 @@ class CameraWorker:
     def dispatch(self, message):
         action = message.get("action")
         self.update(error="", notice="")
+        if action == "finish_recording":
+            if self.recorder and message.get("token") != self.recording_token:
+                raise ValueError("This recording belongs to another recipe")
+            self.finish_recording(message.get("outcome", "completed"))
+            self.refresh()
+            return
+        if self.recorder and action not in ("feature_mode", "refresh", "request_parameters", "set_preview", "snapshot"):
+            raise ValueError("Camera settings are locked while recipe imaging is active")
+        if action == "start_recording":
+            if not self.state["connected"]:
+                raise ValueError("Connect a camera before running a recipe with Imaging")
+            self.start_recording(message)
+            return
         if action == "feature_mode":
             mode = message.get("mode")
             if mode not in ("none", "basic", "advanced"):
@@ -843,6 +867,7 @@ class CameraWorker:
                             if matches:
                                 self.backend.open(serial)
                                 self.update(connected=True, model=matches[0]["model"], status="Connected", error="")
+                                self.restore_recording_settings()
                                 startup = self.settings.get("startup", {}).get(serial)
                                 if startup:
                                     try:
@@ -863,14 +888,23 @@ class CameraWorker:
                         self.disconnect()
                 if self.state["connected"]:
                     try:
+                        if self.recorder and self.recorder.error:
+                            try:
+                                self.finish_recording("failed")
+                            except ValueError as exc:
+                                self.update(error=str(exc))
                         if self.state["acquiring"]:
-                            publish = (self.preview_requested or self.frame is None) and now-last_publish >= PREVIEW_INTERVAL
+                            publish = (self.preview_requested or self.recorder is not None or self.frame is None) and now-last_publish >= PREVIEW_INTERVAL
                             received, frame = self.backend.grab(publish)
                             if received:
                                 fps_count += 1
                                 last_received = time.monotonic()
                                 self.update(status="Acquiring")
                             if frame:
+                                recording = frame.pop("_recording", None)
+                                if self.recorder and recording:
+                                    self.recorder.offer(**recording)
+                                    self.update(recording=dict(self.state["recording"], capturedFrames=self.recorder.captured))
                                 last_publish = now
                                 with self.lock:
                                     self.sequence += 1

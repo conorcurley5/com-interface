@@ -12,13 +12,14 @@ Item {
         for(var i=0;i<recipes.length;i++) if(recipes[i].id===selectedId) return recipes[i]
         return recipes.length ? recipes[0] : null
     }
+    Connections { target: backend; function onRecipeSaved(recipe) {root.selectedId=recipe.id} }
     function stepTitle(step) {
         return step.kind==="speed" ? "Hold speed" : step.kind==="position" ? "Move to position" : step.kind==="wait" ? "Wait" : "Stop motion"
     }
     function stepDetail(step) {
         if(step.kind==="speed") return step.value+" drive units  ·  "+step.duration+" s at speed"
         if(step.kind==="position") return step.value+" drive units  ·  wait for arrival"
-        if(step.kind==="wait") return step.duration+" seconds"
+        if(step.kind==="wait") return "Stop, then wait "+step.duration+" seconds"
         return "Controlled stop · verify zero speed"
     }
     function profileDetail(step) {
@@ -78,15 +79,28 @@ Item {
                         ActionButton { objectName: "editRecipeButton"; text: "Edit"; enabled: Boolean(root.selected) && backend.serviceConnected && !control.data.busy; onClicked: editor.edit(root.selected) }
                     }
                     Rectangle {
-                        visible: control.run.state!=="idle"; Layout.fillWidth: true; height: 62; radius: 8; color: Theme.accentSurface
+                        visible: control.run.state!=="idle"; Layout.fillWidth: true; height: (control.cameraState.recording || {}).active ? 86 : 62; radius: 8; color: Theme.accentSurface
                         ColumnLayout { anchors.fill: parent; anchors.margins: 12; spacing: 4
                             Text { text: control.run.name+" · "+control.run.state; color: Theme.accent; font.pixelSize: 14; Layout.fillWidth: true; elide: Text.ElideRight }
                             Text { text: "Step "+control.run.step+" / "+control.run.total+"    ·    "+Math.floor(control.run.elapsed)+" seconds elapsed"; color: Theme.muted; font.pixelSize: 12 }
+                            Text { visible: Boolean((control.cameraState.recording || {}).active); text: "Recording video"; color: Theme.accent; font.pixelSize: 12 }
                         }
                     }
                     ListView {
                         Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 8
                         model: root.selected ? root.selected.steps : []
+                        header: Column {
+                            width: parent.width; height: root.selected && root.selected.imaging ? 96 : 0; spacing: 10
+                            visible: root.selected!==null && Boolean(root.selected.imaging)
+                            Rectangle {
+                                width: parent.width; height: 76; radius: 8; color: Theme.inset
+                                ColumnLayout { anchors.fill: parent; anchors.margins: 12; spacing: 5
+                                    Text { text: "Imaging"; color: Theme.text; font.pixelSize: 16 }
+                                    Text { Layout.fillWidth: true; text: root.selected && root.selected.imaging ? "Full-resolution video  ·  Trigger "+root.selected.imaging.trigger_mode+"  ·  "+root.selected.imaging.exposure_time+" µs" : ""; color: Theme.muted; font.pixelSize: 13; wrapMode: Text.WordWrap }
+                                }
+                            }
+                            Rectangle { width: parent.width; height: 1; color: Theme.line }
+                        }
                         ScrollBar.vertical: ScrollBar { }
                         delegate: Rectangle {
                             required property var modelData

@@ -17,6 +17,9 @@ Rectangle {
     visible: false
     color: Theme.background
     z: 2
+    focus: visible
+    Keys.onEscapePressed: root.close()
+    MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onWheel: function(wheel) {wheel.accepted=true} }
     function open() { visible=true; control.editorOpen=true }
     function close() { visible=false; control.editorOpen=false; keyboard.close(); addMenu.close(); optionsMenu.close() }
     Connections { target: control; function onCloseDialogs() { root.close() } }
@@ -24,7 +27,12 @@ Rectangle {
         recipeId=recipe ? recipe.id : ""; recipeName=recipe ? recipe.name : "Untitled recipe"
         steps=recipe ? JSON.parse(JSON.stringify(recipe.steps)) : [newStep("speed")]
         imaging=recipe && recipe.imaging ? JSON.parse(JSON.stringify(recipe.imaging)) : null
-        saving=false; open()
+        saving=false; open(); revealImaging.restart()
+    }
+    Timer {
+        id: revealImaging
+        interval: 16
+        onTriggered: {stepList.forceLayout();stepList.positionViewAtBeginning()}
     }
     function update(index, key, value) {
         var copy=JSON.parse(JSON.stringify(steps)); copy[index][key]=value; steps=copy
@@ -43,7 +51,7 @@ Rectangle {
     function add(kind) {
         var copy=steps.slice()
         copy.push(newStep(kind))
-        steps=copy; stepList.positionViewAtEnd()
+        steps=copy; Qt.callLater(function(){stepList.forceLayout();stepList.positionViewAtEnd()})
     }
     function move(index, direction) {
         var copy=steps.slice(); var target=index+direction
@@ -82,7 +90,7 @@ Rectangle {
                 onClicked: optionsMenu.open()
                 Menu {
                     id: optionsMenu; y: optionsButton.height; width: optionsButton.width
-                    MenuItem { objectName: "recipeImagingOption"; text: "Imaging"; implicitHeight: 52; enabled: root.imaging===null; onTriggered: root.imaging={trigger_mode:"On",exposure_time:100} }
+                    MenuItem { objectName: "recipeImagingOption"; text: "Imaging"; implicitHeight: 52; enabled: root.imaging===null; onTriggered: {root.imaging={trigger_mode:"On",exposure_time:100};revealImaging.restart()} }
                 }
             }
         }
@@ -90,7 +98,7 @@ Rectangle {
             id: stepList
             objectName: "recipeStepList"
             header: ColumnLayout {
-                width: stepList.width; spacing: 14
+                width: stepList.width; height: root.imaging!==null ? implicitHeight : 0; spacing: 14
                 Rectangle {
                     objectName: "recipeImagingPanel"; visible: root.imaging!==null
                     Layout.fillWidth: true; implicitHeight: imagingBody.implicitHeight+24; radius: 9; color: Theme.inset
@@ -108,7 +116,7 @@ Rectangle {
                             Text { text: "Exposure time"; color: Theme.muted; font.pixelSize: 14 }
                             TouchField { objectName: "recipeImagingExposure"; Layout.fillWidth: true; implicitHeight: 50; valuePixelSize: 22; value: String(root.imaging ? root.imaging.exposure_time : 100); unit: "µs"; enabled: !root.saving; onClicked: control.number("Exposure time (µs)",root.imaging.exposure_time,0.1,1000000000,false,function(value){root.imaging=Object.assign({},root.imaging,{exposure_time:value})}) }
                         }
-                        Text { Layout.fillWidth: true; text: "Record a full-resolution video throughout the recipe. Other camera settings are retained; trigger mode and exposure are restored afterwards."; color: Theme.muted; font.pixelSize: 13; wrapMode: Text.WordWrap }
+                        Text { Layout.fillWidth: true; text: "Record full-resolution video at 10 fps throughout the recipe. Other camera settings are retained; trigger mode and exposure are restored afterwards."; color: Theme.muted; font.pixelSize: 13; wrapMode: Text.WordWrap }
                     }
                 }
                 Rectangle { visible: root.imaging!==null; Layout.fillWidth: true; implicitHeight: 1; color: Theme.line }
