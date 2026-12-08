@@ -79,7 +79,7 @@ Panel {
             spacing: 5
             RowLayout {
                 Layout.fillWidth: true; spacing: 10
-                ComboBox {
+                SelectField {
                     id: portChoice; objectName: "serialPortChoice"
                     Layout.fillWidth: true; implicitHeight: 52
                     model: root.portOptions; textRole: "label"

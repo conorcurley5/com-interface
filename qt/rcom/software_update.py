@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from .standstill import require_update_idle
 
 
 class SoftwareUpdates:
-    actions = {"software_update", "software_update_refresh"}
+    actions = {"software_update", "software_update_refresh", "software_update_check"}
     service = "rcom-update.service"
 
     def __init__(self, runner, controller=None, config=Path("/etc/rcom/update.json"),
@@ -17,9 +19,55 @@ class SoftwareUpdates:
         self.runner, self.controller = runner, controller
         self.config, self.status = config, status
         self.task = None
+        self.check_task = None
+        self.checked_source = None
         self.request_error = ""
         self.state = dict(available=False, busy=False, phase="idle", repository="", branch="",
-                          installedCommit="", message="", error="", reason="Checking update service…")
+                          installedCommit="", message="", error="", reason="Checking update service…",
+                          checking=False, latestCommit="", comparison="unchecked", updateAvailable=None,
+                          checkedAt="", checkError="")
+
+    def compare_commits(self):
+        if self.state["checking"] or self.state["checkError"] or not self.state["latestCommit"]:
+            return
+        installed = self.state["installedCommit"]
+        if not installed:
+            self.state.update(comparison="installed_unknown", updateAvailable=None)
+        else:
+            different = installed != self.state["latestCommit"]
+            self.state.update(comparison="update_available" if different else "up_to_date", updateAvailable=different)
+
+    async def check_latest(self):
+        try:
+            await self.refresh()
+            if sys.platform != "linux":
+                raise ValueError("Software update checks run on the Raspberry Pi.")
+            if self.state["busy"]:
+                raise ValueError("Wait for the current software update to finish")
+            source = (self.state["repository"], self.state["branch"])
+            repository, branch = source
+            if not re.fullmatch(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?", repository):
+                raise ValueError("Configure an HTTPS GitHub repository without embedded credentials")
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", branch):
+                raise ValueError("Invalid update branch")
+            output = await self.runner("git", "-c", "credential.interactive=false", "ls-remote", "--refs", "--",
+                repository, "refs/heads/"+branch, timeout=15,
+                environment=dict(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never"))
+            matches = [line.split() for line in output.splitlines()]
+            commits = [row[0].lower() for row in matches if len(row) == 2 and row[1] == "refs/heads/"+branch
+                       and re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", row[0])]
+            if len(commits) != 1:
+                raise ValueError(f"Could not find branch '{branch}' on GitHub")
+            if source != (self.state["repository"], self.state["branch"]):
+                raise ValueError("The update source changed; check for updates again")
+            self.checked_source = source
+            self.state.update(latestCommit=commits[0], checkedAt=datetime.now(timezone.utc).isoformat(), checkError="")
+        except (OSError, RuntimeError, ValueError, asyncio.TimeoutError) as exc:
+            self.state.update(comparison="error", updateAvailable=None,
+                              checkError=str(exc)[:1000] or "Update check timed out")
+        finally:
+            self.state["checking"] = False
+        self.compare_commits()
 
     async def refresh(self):
         if sys.platform != "linux":
@@ -53,6 +101,10 @@ class SoftwareUpdates:
         self.state.update(available=available, busy=active or requesting,
                           repository=values["repository"], branch=values["branch"],
                           reason="" if available else "Install the software update service on the Pi first.")
+        if self.checked_source != (values["repository"], values["branch"]):
+            self.state.update(latestCommit="", checkedAt="", updateAvailable=None,
+                              comparison="checking" if self.state["checking"] else "unchecked")
+        self.compare_commits()
         if self.request_error and not active:
             self.state.update(phase="failed", message="Software update request failed.", error=self.request_error)
 
@@ -62,10 +114,20 @@ class SoftwareUpdates:
         require_update_idle(self.controller.snapshot())
 
     def dispatch(self, message):
+        if message["action"] == "software_update_check":
+            if self.state["busy"]:
+                raise ValueError("Wait for the current software update to finish")
+            if self.check_task and not self.check_task.done():
+                raise ValueError("An update check is already in progress")
+            self.state.update(checking=True, comparison="checking", updateAvailable=None, checkError="")
+            self.check_task = asyncio.create_task(self.check_latest())
+            return dict(accepted=True)
         if self.state["busy"] or self.task and not self.task.done():
             raise ValueError("A software update request is already in progress")
         install = message["action"] == "software_update"
         if install:
+            if self.state["checking"]:
+                raise ValueError("Wait for the update check to finish")
             if not self.state["available"]:
                 raise ValueError(self.state["reason"] or "Software updates are unavailable")
             self.require_idle()
@@ -99,6 +161,7 @@ class SoftwareUpdates:
             await asyncio.sleep(2)
 
     async def close(self):
-        if self.task and not self.task.done():
-            self.task.cancel()
-            await asyncio.gather(self.task, return_exceptions=True)
+        tasks = [task for task in (self.task, self.check_task) if task and not task.done()]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)

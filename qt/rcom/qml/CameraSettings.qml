@@ -90,7 +90,7 @@ Panel {
                 width: parent.width; spacing: 14
                 Text { Layout.fillWidth: true; text: "Profiles belong to the selected camera. Loading a profile stops acquisition; a failed load leaves it stopped so you can inspect the resulting settings."; color: Theme.muted; wrapMode: Text.WordWrap; font.pixelSize: 14 }
                 ActionButton { objectName: "cameraSaveProfileButton"; text: "Save current settings as…"; enabled: !root.working && Boolean(root.state.connected); onClicked: control.textEntry("Camera profile name","",48,false,function(name){control.cameraSend("save_profile",{name:name})}) }
-                ComboBox { id: profileSelector; objectName: "cameraProfileSelector"; Layout.fillWidth: true; implicitHeight: 48; model: root.profiles; textRole: "name" }
+                SelectField { id: profileSelector; objectName: "cameraProfileSelector"; Layout.fillWidth: true; implicitHeight: 48; model: root.profiles; textRole: "name" }
                 Text { Layout.fillWidth: true; text: "Startup profile: "+(root.profiles.filter(function(p){return p.startup}).map(function(p){return p.name}).join(", ") || "None"); color: Theme.muted; font.pixelSize: 14 }
                 Flow {
                     Layout.fillWidth: true; spacing: 10
@@ -100,7 +100,7 @@ Panel {
                     ActionButton { text: "Export profile"; enabled: !root.working && Boolean(root.selectedProfile) && Boolean(root.state.connected); onClicked: control.cameraSend("export_profile",{name:root.selectedProfile}) }
                 }
                 Text { Layout.fillWidth: true; text: "Exported profiles appear in Storage → Diagnostics → camera-profiles. Copy them to USB, or copy a previously exported file back there to import it."; color: Theme.muted; wrapMode: Text.WordWrap; font.pixelSize: 14 }
-                ComboBox { id: importSelector; objectName: "cameraImportSelector"; Layout.fillWidth: true; implicitHeight: 48; model: root.exports }
+                SelectField { id: importSelector; objectName: "cameraImportSelector"; Layout.fillWidth: true; implicitHeight: 48; model: root.exports }
                 ActionButton { text: "Import selected file"; enabled: !root.working && Boolean(root.selectedExport) && Boolean(root.state.connected); onClicked: control.cameraSend("import_profile",{name:root.selectedExport}) }
             }
         }
@@ -157,7 +157,7 @@ Panel {
                                     Text { text: featureRow.modelData.label; color: Theme.text; font.pixelSize: 16; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                                     Text { visible: featureRow.modelData.kind==="unavailable"; text: "Unavailable"; color: Theme.muted; font.pixelSize: 14 }
                                     Switch { visible: featureRow.modelData.kind==="boolean"; checked: Boolean(featureRow.modelData.value); enabled: featureRow.editable; onClicked: root.editFeature(featureRow.modelData,checked) }
-                                    ComboBox { visible: featureRow.modelData.kind==="enum"; Layout.preferredWidth: 230; implicitHeight: 46; model: featureRow.modelData.choices || []; currentIndex: model.indexOf(featureRow.modelData.value); enabled: featureRow.editable; onActivated: root.editFeature(featureRow.modelData,model[currentIndex]) }
+                                    SelectField { visible: featureRow.modelData.kind==="enum"; Layout.preferredWidth: 230; implicitHeight: 46; model: featureRow.modelData.choices || []; currentIndex: model.indexOf(featureRow.modelData.value); enabled: featureRow.editable; onActivated: root.editFeature(featureRow.modelData,model[currentIndex]) }
                                     ActionButton { visible: featureRow.modelData.kind==="command"; text: "Execute"; implicitHeight: 46; enabled: featureRow.editable; onClicked: {
                                         var key=featureRow.modelData.key
                                         if(featureRow.modelData.name==="TriggerSoftware") control.cameraSend("execute",{key:key})

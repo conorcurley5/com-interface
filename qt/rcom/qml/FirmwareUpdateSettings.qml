@@ -43,7 +43,7 @@ Panel {
                 Text { objectName: "firmwareBootInstructions"; text: "1. Press and hold RST + BOOT together.\n2. Release RST first, keeping BOOT held.\n3. Release BOOT.\n4. Refresh devices and select the RCOM module below."; color: Theme.text; font.pixelSize: 17; lineHeight: 1.25; wrapMode: Text.WordWrap; Layout.fillWidth: true }
                 RowLayout {
                     Layout.fillWidth: true; spacing: 12
-                    ComboBox {
+                    SelectField {
                         id: ports; objectName: "firmwarePortChoice"; Layout.fillWidth: true; implicitHeight: 52
                         model: root.firmware.ports || []; textRole: "label"
                         currentIndex: (root.firmware.ports || []).findIndex(function(p){return p.id===root.selectedId})

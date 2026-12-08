@@ -13,6 +13,16 @@ ApplicationWindow {
     visibility: fullScreen ? Window.FullScreen : Window.Windowed
     title: "RCOM · Instrument Control"
     color: Theme.background
+    palette.window: Theme.surface
+    palette.windowText: Theme.text
+    palette.base: Theme.background
+    palette.alternateBase: Theme.inset
+    palette.text: Theme.text
+    palette.button: Theme.raised
+    palette.buttonText: Theme.text
+    palette.highlight: Theme.accentSurface
+    palette.highlightedText: Theme.text
+    palette.mid: Theme.line
     font.family: Qt.platform.os === "osx" ? "Helvetica Neue" : "DejaVu Sans"
     font.pixelSize: 16
     property var data: backend.stateData
@@ -214,7 +224,7 @@ ApplicationWindow {
     ColumnLayout {
         id: content
         anchors.left: navigation.right; anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: parent.bottom
-        anchors.leftMargin: app.page===3 ? 0 : 26; anchors.rightMargin: app.page===3 ? 0 : 26; anchors.topMargin: app.page===3 ? 0 : 24; anchors.bottomMargin: app.page===3 ? 0 : 24
+        anchors.leftMargin: (app.page===1 || app.page===3) ? 0 : 26; anchors.rightMargin: (app.page===1 || app.page===3) ? 0 : 26; anchors.topMargin: (app.page===1 || app.page===3) ? 0 : 24; anchors.bottomMargin: (app.page===1 || app.page===3) ? 0 : 24
         spacing: 14
         StackLayout {
             currentIndex: app.page

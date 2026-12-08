@@ -17,9 +17,9 @@ from .software_update import SoftwareUpdates
 from .firmware_update import FirmwareUpdates
 
 
-async def run_command(*args, timeout=20):
+async def run_command(*args, timeout=20, environment=None):
     process = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE, env=dict(os.environ, LC_ALL="C"))
+        stderr=asyncio.subprocess.PIPE, env=dict(os.environ, LC_ALL="C", **(environment or {})))
     try:
         stdout, stderr = await asyncio.wait_for(process.communicate(), timeout)
     except (asyncio.TimeoutError, asyncio.CancelledError):
@@ -297,7 +297,7 @@ class HostSettings:
         if self.firmware.state["active"] and message.get("action") not in network_actions:
             raise ValueError("Finish the module firmware update first")
         if message.get("action") in self.updates.actions:
-            if self.storage.state["busy"]:
+            if self.storage.state["busy"] and message.get("action") != "software_update_check":
                 raise ValueError("Wait for the storage operation before updating")
             return self.updates.dispatch(message)
         if self.updates.state["busy"]:

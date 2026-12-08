@@ -74,6 +74,17 @@ Canvas {
         } else if(name==="camera") {
             box(2,6,20,15,2);circle(12,13,4)
             ctx.moveTo(6,6);ctx.lineTo(8,3);ctx.lineTo(16,3);ctx.lineTo(18,6)
+        } else if(name==="chevron-down") {
+            ctx.moveTo(6,9);ctx.lineTo(12,15);ctx.lineTo(18,9)
+        } else if(name==="play") {
+            ctx.moveTo(7,4);ctx.lineTo(20,12);ctx.lineTo(7,20);ctx.closePath();ctx.fill()
+        } else if(name==="pencil") {
+            ctx.moveTo(4,16);ctx.lineTo(4,21);ctx.lineTo(9,21);ctx.lineTo(21,9)
+            ctx.lineTo(16,4);ctx.closePath();line(13,7,18,12);line(4,16,9,21)
+        } else if(name==="trash") {
+            line(3,6,21,6);box(8,2,8,4,1)
+            ctx.moveTo(5,6);ctx.lineTo(6,21);ctx.lineTo(18,21);ctx.lineTo(19,6)
+            line(10,10,10,17);line(14,10,14,17)
         } else if(name==="heart") {
             ctx.moveTo(12,21);ctx.lineTo(3.4,12.5);ctx.bezierCurveTo(-2,7,5,-0.5,10.5,5)
             ctx.lineTo(12,6.5);ctx.lineTo(13.5,5);ctx.bezierCurveTo(19,-0.5,26,7,20.6,12.5)

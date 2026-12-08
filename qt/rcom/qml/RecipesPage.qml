@@ -30,44 +30,52 @@ Item {
         if(step.kind==="position") detail+="  ·  Positioning velocity "+(step.position_velocity===undefined ? control.config.position_velocity : step.position_velocity)
         return detail+" (drive units)"
     }
-    ColumnLayout {
-        anchors.fill: parent; spacing: 16
-        RowLayout {
-            Layout.fillWidth: true
-            ColumnLayout { spacing: 5
-                Text { text: "Recipes"; color: Theme.text; font.pixelSize: 29; font.weight: Font.Medium }
-                Text { text: "Repeatable motion, one step at a time."; color: Theme.muted; font.pixelSize: 15 }
-            }
-            Item { Layout.fillWidth: true }
-            ActionButton { objectName: "newRecipeButton"; text: "+  New recipe"; primary: true; enabled: backend.serviceConnected && !control.data.busy; onClicked: editor.edit(null) }
-        }
-        RowLayout {
-            Layout.fillWidth: true; Layout.fillHeight: true; spacing: 18
-            Panel {
-                Layout.preferredWidth: 245; Layout.fillHeight: true
-                ColumnLayout {
-                    anchors.fill: parent; anchors.margins: 14; spacing: 12
-                    Text { text: "SAVED RECIPES  ·  "+root.recipes.length; font.pixelSize: 12; font.letterSpacing: 1; color: Theme.muted; Layout.margins: 8 }
-                    ListView {
-                        Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 8
-                        model: root.recipes
-                        ScrollBar.vertical: ScrollBar { }
-                        delegate: Button {
-                            id: recipeRow
-                            required property var modelData
-                            width: ListView.view.width; height: 80
-                            onClicked: root.selectedId=modelData.id
-                            background: Rectangle { radius: 9; color: root.selected && root.selected.id===recipeRow.modelData.id ? Theme.accentSurface : recipeRow.down ? Theme.raised : Theme.inset; border.width: 1; border.color: root.selected && root.selected.id===recipeRow.modelData.id ? Theme.accent : "transparent" }
-                            contentItem: Column {
-                                spacing: 8
-                                Text { width: parent.width; text: recipeRow.modelData.name; elide: Text.ElideRight; font.pixelSize: 16; font.weight: Font.Medium; color: Theme.text }
-                                Text { text: recipeRow.modelData.steps.length+" steps"; font.pixelSize: 13; color: Theme.muted }
-                            }
-                            padding: 14
+    readonly property string detailsKey: selected ? selected.id+":"+JSON.stringify(selected.imaging || {}) : ""
+    onDetailsKeyChanged: revealDetails.restart()
+    Timer { id: revealDetails; interval: 16; onTriggered: {recipeDetails.forceLayout();recipeDetails.positionViewAtBeginning()} }
+    RowLayout {
+        anchors.fill: parent; spacing: 0
+        Rectangle {
+            objectName: "recipesSidebar"
+            Layout.preferredWidth: 204; Layout.fillHeight: true; color: Theme.sidebar
+            Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Theme.line }
+            ColumnLayout {
+                anchors.fill: parent; anchors.topMargin: 24; anchors.leftMargin: 10; anchors.rightMargin: 10; anchors.bottomMargin: 12; spacing: 20
+                Text { text: "Recipes"; color: Theme.text; font.pixelSize: 23; font.weight: Font.Medium; Layout.leftMargin: 12 }
+                Text { text: "SAVED  ·  "+root.recipes.length; color: Theme.muted; font.pixelSize: 11; font.letterSpacing: 1; Layout.leftMargin: 12 }
+                ListView {
+                    objectName: "savedRecipesList"
+                    Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 2
+                    model: root.recipes
+                    ScrollBar.vertical: ScrollBar { }
+                    delegate: Button {
+                        id: recipeRow
+                        required property var modelData
+                        objectName: "savedRecipe_"+modelData.id
+                        width: ListView.view.width; height: 64; padding: 10
+                        readonly property bool current: root.selected!==null && root.selected.id===modelData.id
+                        onClicked: root.selectedId=modelData.id
+                        background: Rectangle { radius: 7; color: recipeRow.current ? Theme.accentSurface : recipeRow.down ? Theme.raised : "transparent" }
+                        contentItem: Column {
+                            spacing: 5
+                            Text { width: parent.width; text: recipeRow.modelData.name; elide: Text.ElideRight; font.pixelSize: 14; color: recipeRow.current ? Theme.text : Theme.muted }
+                            Text { text: recipeRow.modelData.steps.length+" steps"; font.pixelSize: 12; color: Theme.muted }
                         }
                     }
-                    Text { visible: !root.recipes.length; text: "Create your first recipe to save a sequence of motion steps."; wrapMode: Text.WordWrap; color: Theme.muted; font.pixelSize: 15; Layout.fillWidth: true }
                 }
+                Text { visible: !root.recipes.length; text: "No saved recipes yet."; color: Theme.muted; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.margins: 10 }
+            }
+        }
+        ColumnLayout {
+            Layout.fillWidth: true; Layout.fillHeight: true; Layout.margins: 24; spacing: 18
+            RowLayout {
+                Layout.fillWidth: true
+                ColumnLayout { spacing: 5
+                    Text { text: "RECIPES"; color: Theme.muted; font.pixelSize: 11; font.letterSpacing: 1.4 }
+                    Text { text: "Recipe details"; color: Theme.text; font.pixelSize: 29; font.weight: Font.Medium }
+                }
+                Item { Layout.fillWidth: true }
+                ActionButton { objectName: "newRecipeButton"; text: "+  New recipe"; primary: true; enabled: backend.serviceConnected && !control.data.busy; onClicked: editor.edit(null) }
             }
             Panel {
                 Layout.fillWidth: true; Layout.fillHeight: true
@@ -76,7 +84,7 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         Text { text: root.selected ? root.selected.name : "Your next sequence"; Layout.fillWidth: true; elide: Text.ElideRight; font.pixelSize: 24; font.weight: Font.Medium; color: Theme.text }
-                        ActionButton { objectName: "editRecipeButton"; text: "Edit"; enabled: Boolean(root.selected) && backend.serviceConnected && !control.data.busy; onClicked: editor.edit(root.selected) }
+                        ActionButton { objectName: "editRecipeButton"; text: "Edit"; iconName: "pencil"; enabled: Boolean(root.selected) && backend.serviceConnected && !control.data.busy; onClicked: editor.edit(root.selected) }
                     }
                     Rectangle {
                         visible: control.run.state!=="idle"; Layout.fillWidth: true; height: (control.cameraState.recording || {}).active ? 86 : 62; radius: 8; color: Theme.accentSurface
@@ -87,24 +95,32 @@ Item {
                         }
                     }
                     ListView {
+                        id: recipeDetails
+                        objectName: "recipeDetailsSteps"
                         Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 8
                         model: root.selected ? root.selected.steps : []
                         header: Column {
-                            width: parent.width; height: root.selected && root.selected.imaging ? 96 : 0; spacing: 10
+                            width: recipeDetails.width
+                            height: visible ? imagingSummary.height+14+imagingDivider.height : 0
+                            spacing: 14
                             visible: root.selected!==null && Boolean(root.selected.imaging)
                             Rectangle {
-                                width: parent.width; height: 76; radius: 8; color: Theme.inset
-                                ColumnLayout { anchors.fill: parent; anchors.margins: 12; spacing: 5
+                                id: imagingSummary
+                                objectName: "recipeDetailsImaging"
+                                width: parent.width; height: imagingSummaryBody.implicitHeight+24; radius: 8; color: Theme.inset
+                                ColumnLayout {
+                                    id: imagingSummaryBody; anchors.fill: parent; anchors.margins: 12; spacing: 5
                                     Text { text: "Imaging"; color: Theme.text; font.pixelSize: 16 }
-                                    Text { Layout.fillWidth: true; text: root.selected && root.selected.imaging ? "Full-resolution video  ·  Trigger "+root.selected.imaging.trigger_mode+"  ·  "+root.selected.imaging.exposure_time+" µs" : ""; color: Theme.muted; font.pixelSize: 13; wrapMode: Text.WordWrap }
+                                    Text { objectName: "recipeDetailsImagingText"; Layout.fillWidth: true; text: root.selected && root.selected.imaging ? "Full-resolution video  ·  Trigger "+root.selected.imaging.trigger_mode+"  ·  "+root.selected.imaging.exposure_time+" µs" : ""; color: Theme.muted; font.pixelSize: 13; wrapMode: Text.WordWrap }
                                 }
                             }
-                            Rectangle { width: parent.width; height: 1; color: Theme.line }
+                            SectionDivider { id: imagingDivider; objectName: "recipeDetailsImagingDivider"; width: parent.width }
                         }
                         ScrollBar.vertical: ScrollBar { }
                         delegate: Rectangle {
                             required property var modelData
                             required property int index
+                            objectName: "recipeDetailsStep"+index
                             width: ListView.view.width; height: modelData.kind==="speed" || modelData.kind==="position" ? 110 : 72; radius: 8
                             color: control.run.state==="running" && control.run.recipeId===root.selected.id && control.run.step===index+1 ? Theme.accentStrongSurface : Theme.inset
                             RowLayout { anchors.fill: parent; anchors.margins: 12; spacing: 16
@@ -120,9 +136,9 @@ Item {
                     Text { visible: !root.selected; text: "Combine velocity holds, absolute moves, waits and controlled stops. Every run ends with a verified stop."; wrapMode: Text.WordWrap; color: Theme.muted; font.pixelSize: 18; Layout.fillWidth: true }
                     RowLayout {
                         Layout.fillWidth: true
-                        ActionButton { text: "Delete"; destructive: true; enabled: Boolean(root.selected) && backend.serviceConnected && !control.data.busy; onClicked: { var id=root.selected.id; control.confirm("Delete recipe?", "This removes the saved recipe from this instrument.", "Delete", function(){control.send("delete_recipe",{recipeId:id})}) } }
+                        ActionButton { objectName: "deleteRecipeButton"; iconName: "trash"; accessibleName: "Delete recipe"; destructive: true; enabled: Boolean(root.selected) && backend.serviceConnected && !control.data.busy; onClicked: { var id=root.selected.id; control.confirm("Delete recipe?", "This removes the saved recipe from this instrument.", "Delete", function(){control.send("delete_recipe",{recipeId:id})}) } }
                         Item { Layout.fillWidth: true }
-                        ActionButton { text: "Run recipe  →"; primary: true; implicitWidth: 190; enabled: Boolean(root.selected) && control.ready; onClicked: { var id=root.selected.id; control.confirm("Run "+root.selected.name+"?", "The instrument will execute "+root.selected.steps.length+" steps. Ensure it is prepared and clear. The run continues if the display restarts.", "Run recipe", function(){control.send("run_recipe",{recipeId:id})}) } }
+                        ActionButton { objectName: "runRecipeButton"; text: "Run"; iconName: "play"; primary: true; enabled: Boolean(root.selected) && control.ready; onClicked: { var id=root.selected.id; control.confirm("Run "+root.selected.name+"?", "The instrument will execute "+root.selected.steps.length+" steps. Ensure it is prepared and clear. The run continues if the display restarts.", "Run recipe", function(){control.send("run_recipe",{recipeId:id})}) } }
                     }
                 }
             }

@@ -535,14 +535,25 @@ def main():
 
     def add_recipe_step(kind):
         click("addRecipeStepButton")
+        screenshot("recipe-add-step-menu")
         click("addRecipeStep_"+kind)
 
     click("recipeOptionsButton")
+    screenshot("recipe-options-menu")
     click("recipeImagingOption")
     assert control("recipeImagingPanel").property("visible")
     assert control("recipeImagingTriggerMode").property("currentText")=="On"
     assert control("recipeImagingExposure").property("value")=="100"
+    click("recipeImagingTriggerMode")
+    screenshot("recipe-trigger-dropdown")
+    click("recipeImagingTriggerModeOption1")
+    assert control("recipeImagingTriggerMode").property("currentText")=="Off"
+    click("recipeImagingTriggerMode")
+    click("recipeImagingTriggerModeOption0")
+    assert control("recipeImagingTriggerMode").property("currentText")=="On"
     recipe_number("recipeImagingExposure", 200)
+    divider=control("recipeEditorImagingDivider")
+    assert control("recipeEditorStep0").mapToScene(QPointF(0,0)).y()-divider.mapToScene(QPointF(0,0)).y()>=17
     screenshot("recipe-editor-imaging")
     recipe_number("recipeStep_acceleration0", 321)
     recipe_number("recipeStep_deceleration0", 654)
@@ -558,6 +569,17 @@ def main():
     assert saved_steps[0]==dict(kind="speed",value=500,duration=10,acceleration=321,deceleration=654)
     assert saved_steps[1]==dict(kind="position",value=0,position_velocity=450,acceleration=1111,deceleration=2222)
     assert not editor.property("visible")
+    assert control("recipeDetailsImaging").property("visible")
+    assert "Trigger On" in control("recipeDetailsImagingText").property("text")
+    assert "200" in control("recipeDetailsImagingText").property("text")
+    divider=control("recipeDetailsImagingDivider")
+    assert control("recipeDetailsStep0").mapToScene(QPointF(0,0)).y()-divider.mapToScene(QPointF(0,0)).y()>=17
+    screenshot("recipe-details-imaging")
+    saved_id=backend.data["recipes"][-1]["id"]
+    click("savedRecipe_"+backend.data["recipes"][0]["id"])
+    assert not control("recipeDetailsImaging").property("visible")
+    click("savedRecipe_"+saved_id)
+    assert control("recipeDetailsImaging").property("visible")
     click("editRecipeButton")
     assert editor.property("visible")
     assert editor.width()==window.width() and editor.height()==window.height()
@@ -898,6 +920,7 @@ def main():
     screenshot("recipe-editor-imaging-compact")
     assert control("recipeImagingExposure").mapToScene(QPointF(control("recipeImagingExposure").width(),0)).x()<=window.width()
     click("cancelRecipeButton")
+    screenshot("recipes-compact-imaging-details")
     click("nav3")
     click("settingsSection_camera")
     for category in ("camera_connection","camera_frontend","camera_basic","camera_profiles","camera_advanced"):

@@ -77,20 +77,20 @@ Rectangle {
             ActionButton {
                 id: addButton; objectName: "addRecipeStepButton"; text: "Add Step  ▾"; enabled: root.steps.length<100 && !root.saving
                 onClicked: addMenu.open()
-                Menu {
-                    id: addMenu; y: addButton.height; width: addButton.width
+                DropdownMenu {
+                    id: addMenu; objectName: "recipeAddStepMenu"; y: addButton.height; width: addButton.width
                     Repeater {
                         model: [{kind:"speed",label:"Velocity"},{kind:"position",label:"Position"},{kind:"wait",label:"Wait"},{kind:"stop",label:"Stop"}]
-                        MenuItem { required property var modelData; objectName: "addRecipeStep_"+modelData.kind; text: modelData.label; implicitHeight: 52; onTriggered: root.add(modelData.kind) }
+                        DropdownMenuItem { required property var modelData; objectName: "addRecipeStep_"+modelData.kind; text: modelData.label; implicitHeight: 52; onTriggered: root.add(modelData.kind) }
                     }
                 }
             }
             ActionButton {
                 id: optionsButton; objectName: "recipeOptionsButton"; text: "Options  ▾"; enabled: !root.saving
                 onClicked: optionsMenu.open()
-                Menu {
-                    id: optionsMenu; y: optionsButton.height; width: optionsButton.width
-                    MenuItem { objectName: "recipeImagingOption"; text: "Imaging"; implicitHeight: 52; enabled: root.imaging===null; onTriggered: {root.imaging={trigger_mode:"On",exposure_time:100};revealImaging.restart()} }
+                DropdownMenu {
+                    id: optionsMenu; objectName: "recipeOptionsMenu"; y: optionsButton.height; width: optionsButton.width
+                    DropdownMenuItem { objectName: "recipeImagingOption"; text: "Imaging"; implicitHeight: 52; enabled: root.imaging===null; onTriggered: {root.imaging={trigger_mode:"On",exposure_time:100};revealImaging.restart()} }
                 }
             }
         }
@@ -112,20 +112,21 @@ Rectangle {
                         RowLayout {
                             Layout.fillWidth: true; spacing: 16
                             Text { text: "Trigger mode"; color: Theme.muted; font.pixelSize: 14 }
-                            ComboBox { objectName: "recipeImagingTriggerMode"; Layout.fillWidth: true; implicitHeight: 50; model: ["On","Off"]; currentIndex: root.imaging && root.imaging.trigger_mode==="Off" ? 1 : 0; enabled: !root.saving; onActivated: root.imaging=Object.assign({},root.imaging,{trigger_mode:model[currentIndex]}) }
+                            SelectField { objectName: "recipeImagingTriggerMode"; Layout.fillWidth: true; implicitHeight: 50; model: ["On","Off"]; currentIndex: root.imaging && root.imaging.trigger_mode==="Off" ? 1 : 0; enabled: !root.saving; onActivated: root.imaging=Object.assign({},root.imaging,{trigger_mode:model[currentIndex]}) }
                             Text { text: "Exposure time"; color: Theme.muted; font.pixelSize: 14 }
                             TouchField { objectName: "recipeImagingExposure"; Layout.fillWidth: true; implicitHeight: 50; valuePixelSize: 22; value: String(root.imaging ? root.imaging.exposure_time : 100); unit: "µs"; enabled: !root.saving; onClicked: control.number("Exposure time (µs)",root.imaging.exposure_time,0.1,1000000000,false,function(value){root.imaging=Object.assign({},root.imaging,{exposure_time:value})}) }
                         }
                         Text { Layout.fillWidth: true; text: "Record full-resolution video at 10 fps throughout the recipe. Other camera settings are retained; trigger mode and exposure are restored afterwards."; color: Theme.muted; font.pixelSize: 13; wrapMode: Text.WordWrap }
                     }
                 }
-                Rectangle { visible: root.imaging!==null; Layout.fillWidth: true; implicitHeight: 1; color: Theme.line }
+                SectionDivider { objectName: "recipeEditorImagingDivider"; visible: root.imaging!==null; Layout.fillWidth: true }
             }
             Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 10
             model: root.steps
             ScrollBar.vertical: ScrollBar { }
             delegate: Rectangle {
                 id: row
+                objectName: "recipeEditorStep"+index
                 required property var modelData
                 required property int index
                 property bool motion: modelData.kind==="speed" || modelData.kind==="position"

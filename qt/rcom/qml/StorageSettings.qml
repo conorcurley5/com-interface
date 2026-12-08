@@ -55,7 +55,7 @@ Item {
         RowLayout {
             Layout.fillWidth: true; spacing: 8
             Text { text: (root.storage.root || "Local storage")+" · "+localBrowser.size((root.storage.capacity || {}).free || 0)+" free"; color: Theme.muted; font.pixelSize: 12; elide: Text.ElideMiddle; Layout.fillWidth: true }
-            ComboBox {
+            SelectField {
                 id: usbChoice; objectName: "storageDeviceChoice"; Layout.preferredWidth: 230; implicitHeight: 44
                 model: root.volumes; textRole: "label"; enabled: !root.working && root.volumes.length>0
                 currentIndex: root.volumes.findIndex(function(v){return v.device===root.storage.device})
