@@ -82,6 +82,15 @@ any other file. This is a control-service snapshot, not a full system journal.
 
 ## Image and video previews
 
+The floating camera button near the bottom-right of the interface saves the
+current screen as a timestamped `screenshot-*.png` under **Storage → Images**.
+It captures the displayed page and open dialogs at the display's pixel size,
+briefly hiding its own button. It stays clear of Stop and bottom-row actions.
+Select the PNG in Images and use **Copy to USB** to export it. Screenshots use
+the existing console cache and storage service, so they require no new service
+permissions. The button is disabled while storage is busy or the control service
+is disconnected. Simulation screenshots use the simulated Images folder.
+
 Preview opens a full-screen viewer with the filename, source and dimensions.
 Images fit inside the screen with their aspect ratio intact; **+ / −** zoom,
 dragging pans, and **Fit** restores the whole image. Common PNG/JPEG/BMP/GIF

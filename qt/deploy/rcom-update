@@ -249,6 +249,9 @@ def deploy(source, destination, socket_path, config, progress=lambda message: No
             run(console_python, "-I", "-c", "import rcom.gui")
             if CAMERA in services:
                 run(console_python, "-I", "-c", "import rcom.camera_daemon")
+            if (prepared / "deploy/49-rcom-power.rules").is_file():
+                run("install", "-d", "/etc/polkit-1/rules.d")
+                run("install", "-m", "0644", prepared / "deploy/49-rcom-power.rules", "/etc/polkit-1/rules.d/49-rcom-power.rules")
             if (prepared / "deploy/rcom-session-close.service").is_file():
                 run("install", "-d", "/etc/systemd/journald.conf.d", "/etc/systemd/system/rcom-control.service.d")
                 run("install", "-m", "0644", prepared / "deploy/rcom-session-close.service", "/etc/systemd/system/rcom-session-close.service")

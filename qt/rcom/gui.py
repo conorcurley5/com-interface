@@ -4,7 +4,9 @@ import argparse
 import json
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
+from uuid import uuid4
 
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QFont, QGuiApplication
@@ -40,6 +42,7 @@ class Bridge(QObject):
         self.connected = False
         self.next_id = 1
         self.pending = {}
+        self.screenshot_files = {}
         self.last_snapshot = 0
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
@@ -105,6 +108,7 @@ class Bridge(QObject):
                 if not isinstance(msg, dict):
                     continue
                 if msg.get("type") == "snapshot":
+                    self.cleanup_screenshot_cache(msg)
                     if msg.get("recipes", []) != self.recipes:
                         self.recipes = msg.get("recipes", [])
                         self.recipesChanged.emit()
@@ -142,6 +146,36 @@ class Bridge(QObject):
             self.pending[ident] = time.monotonic()
         except (ValueError, TypeError) as exc:
             self.message.emit(str(exc), True)
+
+
+    def cleanup_screenshot_cache(self, snapshot):
+        name = snapshot.get("hostSettings", {}).get("storage", {}).get("lastScreenshot")
+        staged = self.screenshot_files.pop(name, None)
+        if staged:
+            try:
+                staged.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    @Slot(QObject)
+    def captureScreenshot(self, window):
+        if not self.serviceConnected:
+            self.message.emit("Connect to the control service before saving a screenshot", True)
+            return
+        try:
+            inbox = self.stateData.get("hostSettings", {}).get("storage", {}).get("screenshotInbox")
+            if not isinstance(inbox, str) or not Path(inbox).is_absolute():
+                raise ValueError("Screenshot storage is unavailable; update the control service")
+            directory = Path(inbox)
+            directory.mkdir(parents=True, exist_ok=True)
+            name = "screenshot-"+datetime.now().strftime("%Y%m%d-%H%M%S")+"-"+uuid4().hex[:12]+".png"
+            image = window.grabWindow()
+            if image.isNull() or not image.save(str(directory / name), "PNG"):
+                raise OSError("Could not capture or save the interface image")
+            self.screenshot_files[name] = directory / name
+            self.command("storage_screenshot", json.dumps(dict(name=name)))
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.message.emit("Screenshot failed: "+str(exc), True)
 
 
 def main():

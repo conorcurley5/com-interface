@@ -14,6 +14,7 @@ from rcom.daemon import Server
 from rcom.recipes import RecipeStore
 from rcom.settings import HostSettings
 from rcom.storage import CHUNK, StorageSettings, directory, entries, usb_volumes
+from rcom.screenshots import PNG_SIGNATURE
 
 
 def disk(name, tran="usb", mount=None):
@@ -101,6 +102,25 @@ class StorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.storage.roots["recipes"],self.controller.store.directory)
         self.assertTrue(all(self.storage.roots[name].is_dir() for name in ("videos","images","diagnostics")))
         self.assertEqual(self.storage.state["root"],str(self.data.resolve()))
+
+    async def test_console_screenshot_is_listed_in_images_and_exports_to_usb(self):
+        self.storage.screenshot_inbox = self.root/"screenshot-cache"
+        self.storage.screenshot_inbox.mkdir()
+        name = "screenshot-20261208-160000-0123456789ab.png"
+        pixels = PNG_SIGNATURE+b"fixture pixels"
+        (self.storage.screenshot_inbox/name).write_bytes(pixels)
+        await self.category("videos")
+        error = await self.command(dict(action="storage_screenshot",name=name))
+        self.assertFalse(error, error)
+        self.assertEqual(self.storage.category, "videos")
+        self.assertEqual(self.storage.state["lastScreenshot"], name)
+        await self.category("images")
+        item = next(entry for entry in self.storage.state["local"]["entries"] if entry["name"]==name)
+        self.assertEqual(item["previewKind"], "image")
+        message = self.message()
+        message["names"] = [name]
+        self.assertFalse(await self.command(message))
+        self.assertEqual((self.usb/name).read_bytes(), pixels)
 
     async def test_preview_urls_include_only_regular_supported_media_and_escape_names(self):
         await self.category("images")

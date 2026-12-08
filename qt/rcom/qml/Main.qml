@@ -78,6 +78,7 @@ ApplicationWindow {
     property var confirmCallback
     property bool editorOpen: false
     property bool mediaPreviewOpen: false
+    property bool screenshotPending: false
     property string observedRunId: ""
     property string completedRunId: ""
     readonly property bool cameraPreviewActive: page===0 || page===4
@@ -164,7 +165,7 @@ ApplicationWindow {
     function openNotifications() { notificationCenter.open() }
     function syncNotificationSources() {
         if(!notificationsReady) return
-        var sources={attention:attentionText,config:data.configError || "",host:hostSettings.error || "",storage:storageSettings.error || "",sessionLog:(hostSettings.sessions || {}).loggingError || "",hostNotice:hostSettings.notice || "",storageNotice:storageSettings.notice || ""}
+        var sources={attention:attentionText,config:data.configError || "",host:hostSettings.error || "",power:(hostSettings.power || {}).error || "",storage:storageSettings.error || "",sessionLog:(hostSettings.sessions || {}).loggingError || "",hostNotice:hostSettings.notice || "",storageNotice:storageSettings.notice || ""}
         Object.keys(sources).forEach(function(key){
             var message=sources[key]
             if(message && message!==notificationSources[key]) {
@@ -323,6 +324,24 @@ ApplicationWindow {
         MouseArea { objectName: "idleWakeArea"; anchors.fill: parent; onPressed: app.wakeDisplay() }
     }
     ActionButton {
+        id: screenshotButton; objectName: "screenshotButton"
+        parent: Overlay.overlay; z: 9999
+        implicitWidth: 48; implicitHeight: 48; padding: 12
+        iconName: "camera"; accessibleName: "Save screenshot to Images"
+        x: overlayStop.visible ? overlayStop.x-width-12 : app.width-width-16
+        y: app.height-height-(overlayStop.visible ? 16 : app.editorOpen || app.mediaPreviewOpen ? 88 : app.page===1 || app.page===2 || app.page===3 ? 112 : 16)
+        opacity: app.screenshotPending ? 0 : enabled ? 0.85 : 0.35
+        enabled: backend.serviceConnected && Boolean(app.storageSettings.screenshotInbox) && !app.storageSettings.busy && !app.screenshotPending
+        ToolTip.visible: hovered && !app.screenshotPending
+        ToolTip.text: accessibleName
+        onClicked: { app.wakeDisplay(); app.screenshotPending=true; screenshotTimer.restart() }
+    }
+    Timer {
+        id: screenshotTimer; interval: 120
+        onTriggered: { backend.captureScreenshot(app); app.screenshotPending=false }
+    }
+    ActionButton {
+        id: overlayStop
         objectName: "overlayStopButton"
         parent: Overlay.overlay
         z: 10000

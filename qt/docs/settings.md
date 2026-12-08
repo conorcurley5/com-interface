@@ -22,6 +22,26 @@ Main navigation uses sliders, route, hard-drive and settings icons; the
 notifications control uses a bell. Section icons are computer (Instrument), engine
 (Drive), Wi-Fi (Network), monitor (Display), heart (Sessions) and camera (Camera).
 
+**Shut down** is fixed at the bottom of the Settings sidebar. After confirmation,
+the service cancels any active recipe and verifies the motor has stopped before
+requesting normal Pi power-off. Shutdown is blocked during software/firmware
+updates and USB/storage work. If the controller is offline, the confirmation
+explicitly asks the operator to confirm physical standstill; powering off the Pi
+does not remove power from the drive. A stop-verification or permission failure
+is shown as an error and does not request power-off.
+
+Power-off uses systemd-logind's fixed `PowerOff(false)` method. The included
+`49-rcom-power.rules` permits only ordinary power-off for the `rcom` service account,
+including when an SSH session is also logged in. Inhibitors are not bypassed.
+The updater installs this rule. For manual installations:
+
+```sh
+sudo install -m 0644 /opt/rcom/deploy/49-rcom-power.rules /etc/polkit-1/rules.d/
+```
+
+Shutdown is unavailable on development hosts without Linux/systemd. Test fixtures
+mock power-off; actual Pi shutdown requires hardware commissioning.
+
 New notifications briefly appear as toasts, then remain in notification history.
 Toasts dismiss automatically after **3 seconds** by default. A countdown bar shows
 the remaining display time. Toasts can also be dismissed or opened in the notification center. Bursts are queued;

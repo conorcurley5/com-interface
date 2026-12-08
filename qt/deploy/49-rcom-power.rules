@@ -1,0 +1,9 @@
+// Permit only normal power-off for the instrument service account.
+// Logind inhibitors remain effective; no arbitrary commands or unit management.
+polkit.addRule(function(action, subject) {
+    if (subject.user === "rcom" &&
+        (action.id === "org.freedesktop.login1.power-off" ||
+         action.id === "org.freedesktop.login1.power-off-multiple-sessions")) {
+        return polkit.Result.YES;
+    }
+});

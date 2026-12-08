@@ -26,6 +26,8 @@ from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtTest import QTest
 
 from rcom.config import Config
+from rcom.gui import Bridge
+from rcom.screenshots import import_screenshot
 from rcom.notifications import DEFAULTS as NOTIFICATION_DEFAULTS, NotificationSettings
 from rcom.recipes import validate_recipe
 from rcom.camera import SimulatedCamera, basic_features
@@ -41,6 +43,7 @@ class Fixture(QObject):
     def __init__(self):
         super().__init__()
         self.connected = True
+        self.screenshot_files = {}
         self.actions = []
         self.remote_commit = "def456"+"0"*34
         self.media_files = tempfile.TemporaryDirectory(prefix="rcom-media-fixture-")
@@ -62,6 +65,7 @@ class Fixture(QObject):
             run=dict(state="idle",name="",step=0,total=0,elapsed=0),recipes=[recipe],
             configWritable=True,configRevision=0,configSaving=False,configError="",
             hostSettings=dict(busy=False,error="",notice="",notifications=dict(NOTIFICATION_DEFAULTS),
+                power=dict(available=True,busy=False,requested=False,phase="idle",error=""),
                 sessions=dict(available=True,busy=False,error="",journalStatus="Capturing service and kernel journal entries",currentId="boot-current",selectedId="boot-current",modules=["control","camera","console","update","kernel","system"],usedBytes=123456,
                     current=dict(id="boot-current",startedAt="2026-12-08T09:00:00Z",lastSeenAt="2026-12-08T13:00:00Z",state="active"),
                     history=[dict(id="boot-old",startedAt="2026-12-07T09:00:00Z",lastSeenAt="2026-12-07T16:00:00Z",endedAt="2026-12-07T16:00:00Z",state="completed")],entries=[],hasMore=False,olderBefore=0),
@@ -81,6 +85,14 @@ class Fixture(QObject):
             history=[0]*20+[i*30 for i in range(40)]+[1200]*30+[1200-i*40 for i in range(30)],
             events=[dict(time="10:42:00",level="info",message="Connection recovered; zero velocity verified"),
                     dict(time="10:41:50",level="info",message="Simulator connected")])
+
+        self.screenshot_images = Path(self.media_files.name)/"images"
+        self.screenshot_images.mkdir()
+        self.data["hostSettings"]["storage"].update(screenshotInbox=str(Path(self.media_files.name)/"screenshot-cache"),lastScreenshot="")
+
+    @Slot(QObject)
+    def captureScreenshot(self, window):
+        Bridge.captureScreenshot(self, window)
 
     def media_entry(self, name):
         video=name.endswith(".mp4")
@@ -109,7 +121,13 @@ class Fixture(QObject):
         if action=="session_event":
             return
         self.actions.append((action,fields))
-        if action=="sessions_query":
+        if action=="storage_screenshot":
+            storage=self.data["hostSettings"]["storage"]
+            import_screenshot(storage["screenshotInbox"],self.screenshot_images,fields["name"])
+            storage["lastScreenshot"]=fields["name"]
+            Bridge.cleanup_screenshot_cache(self,self.data)
+            self.changed.emit()
+        elif action=="sessions_query":
             sessions=self.data["hostSettings"]["sessions"]
             sessions.update(selectedId=fields.get("sessionId") or "boot-current",entries=[dict(id=10,time="2026-12-08T12:00:00Z",module=fields.get("module") if fields.get("module")!="all" else "control",level=fields.get("level") if fields.get("level")!="all" else "info",kind="journal",message="Service log fixture",details='{"test":true}')])
             self.changed.emit()
@@ -1239,12 +1257,76 @@ def main():
     screenshot("settings-compact-camera-advanced-requested")
     assert control("cameraFeatureList").property("count")>0
     click("nav0")
+    click("nav3")
+    shutdown=control("shutdownButton")
+    assert shutdown.mapToScene(QPointF(0,shutdown.height())).y()<=window.height()-10
+    assert shutdown.mapToScene(QPointF(0,0)).y()>window.height()-100
+    click("shutdownButton")
+    assert window.property("confirmTitle")=="Shut down the Pi?"
+    click("confirmationApplyButton")
+    assert backend.actions[-1]==("system_shutdown",dict(offlineStopConfirmed=False))
+    backend.data["online"]=False
+    backend.changed.emit()
+    QTest.qWait(30)
+    click("shutdownButton")
+    assert "physically stopped" in window.property("confirmText")
+    click("confirmationApplyButton")
+    assert backend.actions[-1]==("system_shutdown",dict(offlineStopConfirmed=True))
+    backend.data["online"]=True
+    backend.data["hostSettings"]["power"]["busy"]=True
+    backend.changed.emit()
+    QTest.qWait(30)
+    assert not shutdown.property("enabled")
+    backend.data["hostSettings"]["power"]["busy"]=False
+    backend.changed.emit()
+    screenshot("settings-shutdown-compact")
+    window.resize(1280,800)
+    QTest.qWait(100)
+    assert shutdown.mapToScene(QPointF(0,shutdown.height())).y()<=window.height()-10
+    screenshot("settings-shutdown")
+    click("nav0")
+    def capture_interface():
+        before=len(backend.actions)
+        click("screenshotButton")
+        QTest.qWait(200)
+        assert backend.actions[before:]==[("storage_screenshot",backend.actions[-1][1])]
+        name=backend.actions[-1][1]["name"]
+        captured=QImage(str(backend.screenshot_images/name))
+        assert not captured.isNull()
+        assert captured.width()==window.width() and captured.height()==window.height()
+        assert not list(Path(backend.data["hostSettings"]["storage"]["screenshotInbox"]).glob("*.png"))
+        assert not window.property("screenshotPending")
+        return captured
+    saved_names=[]
+    for width,height in ((1280,800),(1024,600)):
+        window.resize(width,height)
+        QTest.qWait(100)
+        captured=capture_interface()
+        saved_names.append(backend.actions[-1][1]["name"])
+        button=control("screenshotButton")
+        pos=button.mapToScene(QPointF(0,0)).toPoint()
+        assert captured.copy(pos.x(),pos.y(),48,48)!=window.grabWindow().copy(pos.x(),pos.y(),48,48), "Screenshot must exclude its floating button"
+    assert len(set(saved_names))==2
+    click("manualTargetField")
+    button=control("screenshotButton")
+    stop=control("overlayStopButton")
+    assert button.mapToScene(QPointF(button.width(),0)).x()<stop.mapToScene(QPointF(0,0)).x()
+    capture_interface()
+    assert control("numberPad").property("visible")
+    click("numberApplyButton")
+    click("nav1")
+    click("newRecipeButton")
+    assert control("screenshotButton").mapToScene(QPointF(0,48)).y()<control("saveRecipeButton").mapToScene(QPointF(0,0)).y()
+    capture_interface()
+    click("cancelRecipeButton")
+    click("nav0")
     backend.connected=False
     backend.data={}
     backend.changed.emit()
     QTest.qWait(100)
     assert not control("forwardButton").property("enabled")
     assert not control("stopButton").property("enabled")
+    assert not control("screenshotButton").property("enabled")
     assert control("connectionLabel").property("text")=="Offline"
     screenshot("offline")
     click("notificationsButton")

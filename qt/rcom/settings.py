@@ -13,6 +13,7 @@ from uuid import uuid4
 from .config import save_json
 from .notifications import NotificationSettings
 from .sessions import Sessions
+from .power import PowerSettings
 from .storage import StorageSettings
 from .serial_ports import SerialPorts
 from .software_update import SoftwareUpdates
@@ -238,7 +239,7 @@ class DisplaySettings:
 
 
 class HostSettings:
-    actions = {"settings_refresh", "serial_refresh", "network_scan", "network_connect", "network_disconnect", "network_radio", "display_save", "notifications_save"} | StorageSettings.actions | SoftwareUpdates.actions | FirmwareUpdates.actions | Sessions.actions
+    actions = {"settings_refresh", "serial_refresh", "network_scan", "network_connect", "network_disconnect", "network_radio", "display_save", "notifications_save"} | StorageSettings.actions | SoftwareUpdates.actions | FirmwareUpdates.actions | Sessions.actions | PowerSettings.actions
 
     def __init__(self, data, controller=None):
         self.network = NetworkSettings()
@@ -253,9 +254,17 @@ class HostSettings:
         self.notice = ""
         self.task = None
         self.sessions = None
+        self.power = PowerSettings(controller,run_command,self.shutdown_blocked)
+
+    def shutdown_blocked(self):
+        if self.updates.state["busy"] or self.firmware.state["active"]:
+            return "Finish the software or firmware update before shutting down"
+        if self.storage.state["busy"]:
+            return "Wait for the USB or storage operation before shutting down"
+        return ""
 
     def snapshot(self):
-        return dict(sessions=self.sessions.snapshot() if self.sessions else dict(available=False,error="Session logging is not initialized"),network=self.network.state, display=self.display.state,
+        return dict(power=self.power.state,sessions=self.sessions.snapshot() if self.sessions else dict(available=False,error="Session logging is not initialized"),network=self.network.state, display=self.display.state,
                     notifications=self.notifications.state,
                     serial=self.serial.state,
                     storage=self.storage.state,
@@ -301,10 +310,17 @@ class HostSettings:
             await asyncio.sleep(15)
 
     def dispatch(self, message):
+        if self.power.state["busy"] and message.get("action") not in ("sessions_query", "session_event"):
+            raise ValueError("Shutdown is in progress")
+        if message.get("action") in PowerSettings.actions:
+            return self.power.dispatch(message)
         if message.get("action") in Sessions.actions:
             if not self.sessions:
                 raise ValueError("Session logging is unavailable")
             return self.sessions.dispatch(message)
+        if message.get("action") == "storage_screenshot":
+            # Capturing the console does not touch firmware, serial or recipes.
+            return self.storage.dispatch(message)
         if message.get("action") == "notifications_save":
             self.notifications.save(message.get("notifications"))
             return dict(accepted=True)
@@ -350,6 +366,7 @@ class HostSettings:
         return dict(accepted=True)
 
     async def close(self):
+        await self.power.close()
         await self.firmware.close()
         await self.updates.close()
         await self.serial.close()

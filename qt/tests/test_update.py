@@ -175,6 +175,13 @@ class DeploymentTests(unittest.TestCase):
         self.assertIn(("journalctl","--flush"),self.commands)
         self.assertIn(("systemctl","restart","systemd-journald.service"),self.commands)
 
+    def test_power_rule_is_installed_with_the_application(self):
+        deploy=self.source/"deploy"
+        deploy.mkdir()
+        (deploy/"49-rcom-power.rules").write_text((SCRIPT.parent/"49-rcom-power.rules").read_text())
+        self.deploy()
+        self.assertTrue(any(args[0]=="install" and args[-1]=="/etc/polkit-1/rules.d/49-rcom-power.rules" for args in self.commands))
+
     def test_missing_camera_dependency_fails_before_services_stop(self):
         self.camera_installed = True
         self.states[updater.CAMERA] = "active"

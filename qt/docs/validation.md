@@ -1,5 +1,19 @@
 # Validation — 27 November 2026
 
+## Settings shutdown button (2026-12-08)
+
+- All 251 unit tests pass. Power tests mock the logind call and verify stop-before-
+  poweroff ordering, stop/permission failures, duplicate requests, waiting for an
+  existing stop, blocked updates/storage work, and explicit offline physical-stop
+  confirmation. A failed shutdown restores recovery requirements.
+- The updater fixture verifies installation of the limited power-off polkit rule.
+- QML smoke interactions and renders pass at 1280×800 and 1024×600: the power button
+  stays pinned below the scrollable Settings tree, confirmation is required,
+  online/offline requests carry the correct acknowledgement, and the button is
+  disabled while shutdown is pending. The compact render was inspected.
+- No real host power-off was requested. Actual Pi power-off and polkit access
+  remain to be verified on the instrument.
+
 ## Boot sessions and USB export (2026-12-08)
 
 - All 243 unit tests pass. Focused session/export tests also pass with database

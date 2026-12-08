@@ -85,6 +85,18 @@ Item {
                         }
                     }
                 }
+                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }
+                ActionButton {
+                    objectName: "shutdownButton"
+                    Layout.fillWidth: true; implicitWidth: 0; implicitHeight: 50; padding: 10; font.pixelSize: 14
+                    text: (control.hostSettings.power || {}).busy ? "Shutting down…" : "Shut down"
+                    iconName: "power"; destructive: true
+                    enabled: backend.serviceConnected && Boolean((control.hostSettings.power || {}).available) && !(control.hostSettings.power || {}).busy && !(control.hostSettings.updates || {}).busy && !(control.hostSettings.firmware || {}).active && !control.storageSettings.busy
+                    onClicked: {
+                        var offline=!control.available
+                        control.confirm("Shut down the Pi?",offline ? "The controller is offline. Confirm the instrument is physically stopped before continuing. This shuts down the Pi; it does not remove power from the drive." : "Any active recipe will be stopped and motor standstill verified before the Pi shuts down. Wait until shutdown finishes before disconnecting power.","Shut down",function(){control.send("system_shutdown",{offlineStopConfirmed:offline})})
+                    }
+                }
             }
         }
         Item {

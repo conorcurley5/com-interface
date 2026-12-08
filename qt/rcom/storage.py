@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from .config import Config, save_json
 from .recipes import RecipeStore, validate_recipe
+from .screenshots import import_screenshot, screenshot_cache
 
 CATEGORIES = ("recipes", "videos", "images", "diagnostics")
 MAX_ENTRIES = 500
@@ -109,11 +110,12 @@ def usb_volumes(data):
 
 class StorageSettings:
     actions = {"storage_refresh", "storage_browse", "storage_mount", "storage_unmount", "storage_mkdir",
-               "storage_transfer", "storage_cancel", "storage_diagnostics"}
+               "storage_transfer", "storage_cancel", "storage_diagnostics", "storage_screenshot"}
 
     def __init__(self, data, controller=None, runner=None):
         self.data = Path(data).resolve()
         self.controller, self.runner = controller, runner
+        self.screenshot_inbox = screenshot_cache()
         self.store = controller.store if controller else RecipeStore(self.data / "recipes", Config())
         # Existing recipes stay in their established directory; simulation stays isolated.
         media = self.data / "simulation-files" if self.store.directory.name == "simulation-recipes" else self.data
@@ -121,7 +123,7 @@ class StorageSettings:
         for root in self.roots.values():
             root.mkdir(parents=True, exist_ok=True)
         self.category, self.local_relative, self.usb_relative, self.device = "recipes", "", "", ""
-        self.state = dict(root=str(self.data), categories=[dict(id=name, path=str(path)) for name, path in self.roots.items()],
+        self.state = dict(root=str(self.data), screenshotInbox=str(self.screenshot_inbox), lastScreenshot="", categories=[dict(id=name, path=str(path)) for name, path in self.roots.items()],
             available=False, reason="Checking USB devices…", volumes=[], category=self.category, device="",
             busy=False, error="", notice="", progress=dict(done=0,total=0,files=0,count=0,name="",phase=""),
             local=dict(path=str(self.roots["recipes"]), relative="", entries=[], truncated=False),
@@ -349,6 +351,10 @@ class StorageSettings:
 
     async def action(self, message):
         action = message["action"]
+        if action == "storage_screenshot":
+            name = await self.worker(import_screenshot, self.screenshot_inbox, self.roots["images"], message.get("name"))
+            self.state["lastScreenshot"] = name
+            return "Screenshot saved in Images: "+name
         if action == "storage_diagnostics":
             values = self.controller.snapshot() if self.controller else dict(message="No instrument controller attached")
             values["capturedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())

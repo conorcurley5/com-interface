@@ -563,7 +563,7 @@ class Controller:
     async def dispatch(self, message):
         action = message.get("action")
         if self.maintenance and action != "stop":
-            raise DeviceError("Finish the firmware update before controlling the instrument")
+            raise DeviceError("Shutdown is in progress" if self.maintenance=="shutdown" else "Finish the firmware update before controlling the instrument")
         if action == "stop" and getattr(self.device, "suspended", False):
             raise DeviceError("Serial is paused for firmware programming; use the physical stop if required")
         if self.recipe_storage_busy and action in ("save_recipe", "delete_recipe", "save_config", "run_recipe"):

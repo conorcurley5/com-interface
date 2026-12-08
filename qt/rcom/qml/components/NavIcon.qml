@@ -31,7 +31,10 @@ Canvas {
             ctx.lineTo(x,y+r);ctx.quadraticCurveTo(x,y,x+r,y)
         }
         ctx.beginPath()
-        if(name==="sliders") {
+        if(name==="power") {
+            line(12,2,12,12)
+            ctx.moveTo(18.36,5.64);ctx.arc(12,12,9,-Math.PI/4,Math.PI*1.25,false)
+        } else if(name==="sliders") {
             line(3,5,10,5);line(14,5,21,5);line(14,2,14,8)
             line(3,12,7,12);line(11,12,21,12);line(7,9,7,15)
             line(3,19,12,19);line(16,19,21,19);line(16,16,16,22)
