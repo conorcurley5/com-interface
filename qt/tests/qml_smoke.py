@@ -621,6 +621,85 @@ def main():
     assert not control("recipeImagingPanel").property("visible")
     click("cancelRecipeButton")
     assert not editor.property("visible")
+    click("runRecipeButton")
+    click("confirmationApplyButton")
+    assert backend.actions[-1]==("run_recipe",dict(recipeId=saved_id))
+    saved_run=backend.data["run"]
+    saved_status=dict(backend.data["status"])
+    run_recipe=backend.data["recipes"][-1]
+    backend.data.update(busy=True,run=dict(state="running",runId="ui-run-1",recipeId=saved_id,
+        name=run_recipe["name"],steps=run_recipe["steps"],imaging=run_recipe["imaging"],step=1,total=2,
+        completedSteps=0,phase="holding",elapsed=5,progress=0.25,recording={}))
+    backend.data["status"].update(velocityActual=500,positionActual=1234)
+    backend.changed.emit()
+    QTest.qWait(100)
+    assert window.property("page")==4
+    assert camera.preview
+    assert control("recipeRunActiveTitle").property("text")=="Hold velocity"
+    assert control("recipeRunUpcomingSteps").property("count")==1
+    assert control("recipeRunProgressLabel").property("text")=="25%"
+    assert "500" in control("recipeRunActualVelocity").property("text")
+    assert "234" in control("recipeRunActualPosition").property("text")
+    left,right=control("recipeRunStepsPanel"),control("recipeRunCameraPanel")
+    assert abs(left.width()-right.width())<=1, (left.width(),right.width())
+    screenshot("recipe-running")
+    window.resize(1024,600)
+    QTest.qWait(100)
+    assert abs(left.width()-right.width())<=1, (left.width(),right.width())
+    assert control("recipeRunStopButton").mapToScene(QPointF(0,0)).y()>=0
+    assert control("recipeRunProgress").mapToScene(QPointF(0,10)).y()<600
+    screenshot("recipe-running-compact")
+    backend.data["run"].update(step=2,completedSteps=1,phase="moving",progress=0.5)
+    backend.changed.emit()
+    QTest.qWait(30)
+    assert control("recipeRunActiveTitle").property("text")=="Move to position"
+    assert control("recipeRunUpcomingSteps").property("count")==0
+    click("nav3")
+    assert not camera.preview
+    click("nav1")
+    assert window.property("page")==4 and camera.preview
+    click("recipeRunStopButton")
+    assert backend.actions[-1][0]=="stop"
+    backend.data["run"].update(state="cancelled")
+    backend.data["busy"]=False
+    backend.changed.emit()
+    QTest.qWait(30)
+    assert not control("recipeVideoDialog").property("visible")
+    assert "cancelled" in control("recipeRunStatus").property("text")
+    backend.data["run"].update(runId="ui-run-2",state="completed",phase="completed",progress=1,
+        completedSteps=2,recording=dict(url=backend.preview_mp4.as_uri(),error=""))
+    backend.changed.emit()
+    QTest.qWait(100)
+    assert control("recipeVideoDialog").property("visible")
+    assert window.property("mediaPreviewOpen")
+    assert not control("overlayStopButton").property("visible")
+    if backend.preview_mp4.exists():
+        for _ in range(150):
+            if not media.state["loading"]:
+                break
+            QTest.qWait(20)
+        assert not media.state["error"], media.state
+        click("recipeVideoPlayPause")
+        assert media.state["playing"]
+        click("recipeVideoPlayPause")
+        assert not media.state["playing"]
+    screenshot("recipe-completed-video-compact")
+    window.resize(1280,800)
+    QTest.qWait(100)
+    screenshot("recipe-completed-video")
+    click("recipeVideoClose")
+    assert not window.property("mediaPreviewOpen") and not media.state["active"]
+    backend.changed.emit()
+    QTest.qWait(50)
+    assert not control("recipeVideoDialog").property("visible"), "Completion should only open once per run"
+    # Runs without imaging finish without opening a stale recording.
+    backend.data["run"].update(runId="ui-run-3",imaging=None,recording={})
+    backend.changed.emit()
+    QTest.qWait(50)
+    assert not control("recipeVideoDialog").property("visible")
+    backend.data.update(run=saved_run,status=saved_status)
+    backend.changed.emit()
+    window.setProperty("page",1)
     click("nav3")
     assert not control("stopButton").property("visible")
     screenshot("settings-instrument")

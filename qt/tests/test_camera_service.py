@@ -134,7 +134,11 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
                 reader.feed_eof()
                 await self.callbacks[self.path](reader, writer)
                 self.assertTrue(self.worker.snapshot()["recording"]["active"])
-                await session.finish("completed")
+                result = await session.finish("completed")
+                video = next(Path(self.directory.name).glob("simulation-files/videos/*.mp4"))
+                self.assertEqual(result["url"], video.resolve().as_uri())
+                self.assertEqual(result["file"], video.name)
+                self.assertFalse(result["active"])
                 self.assertFalse(self.worker.snapshot()["recording"]["active"])
                 self.assertEqual(self.worker.backend.values["ExposureTime"], 5000)
             finally:

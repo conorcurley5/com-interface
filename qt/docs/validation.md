@@ -1,5 +1,24 @@
 # Validation — 27 November 2026
 
+## Recipe run screen and completion playback (2026-12-08)
+
+- The run snapshot carries a unique run ID, a copy of its steps, completed-step
+  count, phase, timed-hold progress and the finalized recording result. Progress
+  remains below 100% until final stop and video cleanup complete, and freezes
+  while cancellation cleanup runs.
+- The camera worker and camera IPC return the exact recording URL after encoder
+  finalization. An in-memory service/client test verifies the returned URL refers
+  to the file saved by that session.
+- All 216 unit tests pass. Focused progress, recording completion and cancellation
+  tests also pass after the final progress-freezing change.
+- QML interaction/render checks pass at 1280×800 and 1024×600: automatic run
+  navigation, equal-width panels, active/upcoming steps, actual motion values,
+  progress, camera preview subscription, returning to a live run, Stop, cancelled
+  runs, completion modal, real FFmpeg play/pause and closing the decoder. Repeated
+  snapshots and a subsequent run without imaging do not reopen an old video.
+- Renders of the run screen and completion modal were inspected. Physical
+  camera/motor operation on the Pi remains unverified.
+
 ## Recipe transitions and Wi-Fi grouping (2026-12-08)
 
 - A five-step velocity sequence (500 → 1500 → 2000 → 1200 → 1800) with

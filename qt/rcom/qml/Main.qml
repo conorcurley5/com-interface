@@ -64,6 +64,25 @@ ApplicationWindow {
     property var confirmCallback
     property bool editorOpen: false
     property bool mediaPreviewOpen: false
+    property string observedRunId: ""
+    property string completedRunId: ""
+    readonly property bool cameraPreviewActive: page===0 || page===4
+    onCameraPreviewActiveChanged: cameraBackend.setPreviewActive(cameraPreviewActive)
+    onRunChanged: Qt.callLater(syncRecipeRun)
+    function syncRecipeRun() {
+        var id=run.runId || ""
+        if(!id) return
+        if(id!==observedRunId) {
+            observedRunId=id
+            closeDialogs(); page=4; wakeDisplay()
+        }
+        if(run.state==="completed" && completedRunId!==id) {
+            completedRunId=id
+            if(run.recording && run.recording.url && !run.recording.error) {
+                closeDialogs(); page=4; recipeRun.showVideo()
+            }
+        }
+    }
     property var hostSettings: ({network:{},display:{}})
     property var networkSettings: ({})
     property var displaySettings: ({})
@@ -82,7 +101,8 @@ ApplicationWindow {
             hostSettings=data.hostSettings
         }
     }
-    Component.onCompleted: { syncHostSettings(); notificationsReady=true; syncNotificationSources() }
+    Component.onCompleted: { syncHostSettings(); notificationsReady=true; syncNotificationSources(); cameraBackend.setPreviewActive(cameraPreviewActive); Qt.callLater(syncRecipeRun) }
+    Component.onDestruction: { if(cameraBackend) cameraBackend.setPreviewActive(false) }
     onAttentionTextChanged: { if(notificationsReady) Qt.callLater(syncNotificationSources) }
 
     function send(action, params) { backend.command(action, JSON.stringify(params || {})) }
@@ -169,16 +189,17 @@ ApplicationWindow {
                     required property var modelData
                     required property int index
                     width: 82; height: app.height<700 ? 68 : 82; x: 6
-                    onClicked: { app.page=index; if(index===2 && backend.serviceConnected && !app.storageSettings.busy) app.send("storage_refresh") }
-                    background: Rectangle { color: app.page === navButton.index ? Theme.accentSurface : navButton.down ? Theme.raised : "transparent"; radius: 10 }
+                    onClicked: { app.page=index===1 && app.run.state==="running" ? 4 : index; if(index===2 && backend.serviceConnected && !app.storageSettings.busy) app.send("storage_refresh") }
+                    readonly property bool current: app.page===index || (index===1 && app.page===4)
+                    background: Rectangle { color: navButton.current ? Theme.accentSurface : navButton.down ? Theme.raised : "transparent"; radius: 10 }
                     contentItem: Column {
                         spacing: 6
                         Item {
                             width: 29; height: 29; anchors.horizontalCenter: parent.horizontalCenter
-                            NavIcon { anchors.fill: parent; name: navButton.modelData.icon; color: app.page===navButton.index ? Theme.accent : Theme.muted; visible: name!=="settings" }
-                            Text { text: "⚙"; visible: navButton.modelData.icon==="settings"; anchors.centerIn: parent; font.pixelSize: 29; color: app.page===navButton.index ? Theme.accent : Theme.muted }
+                            NavIcon { anchors.fill: parent; name: navButton.modelData.icon; color: navButton.current ? Theme.accent : Theme.muted; visible: name!=="settings" }
+                            Text { text: "⚙"; visible: navButton.modelData.icon==="settings"; anchors.centerIn: parent; font.pixelSize: 29; color: navButton.current ? Theme.accent : Theme.muted }
                         }
-                        Text { text: navButton.modelData.label; anchors.horizontalCenter: parent.horizontalCenter; font.pixelSize: 13; color: app.page===navButton.index ? Theme.text : Theme.muted }
+                        Text { text: navButton.modelData.label; anchors.horizontalCenter: parent.horizontalCenter; font.pixelSize: 13; color: navButton.current ? Theme.text : Theme.muted }
                     }
                     Accessible.name: modelData.label
                 }
@@ -238,6 +259,7 @@ ApplicationWindow {
                 StorageSettings { control: app; Layout.fillWidth: true; Layout.fillHeight: true }
             }
             SettingsPage { control: app }
+            RecipeRunPage { id: recipeRun; control: app }
         }
     }
 
@@ -272,7 +294,7 @@ ApplicationWindow {
         x: app.width - width - 26; y: app.height - height - 14
         width: 180; height: 56
         text: "■  Stop motion"; destructive: true
-        visible: app.page===0 && (numberPad.visible || textKeyboard.visible || confirmation.visible || app.dimmed)
+        visible: ((app.page===0 || app.page===4 || app.run.state==="running") && (numberPad.visible || textKeyboard.visible || confirmation.visible || app.dimmed)) || (app.run.state==="running" && app.mediaPreviewOpen)
         enabled: app.canStop
         onClicked: app.stopMotion()
     }

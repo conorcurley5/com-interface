@@ -285,8 +285,21 @@ tap either to open messages, active connection issues and recent activity. New
 notifications appear as queued five-second toasts and remain in history after
 dismissal. Opening notifications archives any pending toasts. Controller and
 connection errors are reported there rather than below the Control heading.
-**Stop motion** appears only on Control, including above its input/dim overlays.
+**Stop motion** is available on Control and the recipe run screen, including
+above input/dim overlays while a recipe is running.
 Connection recovery is available on Control and in notifications.
+
+Starting a recipe opens its run screen. Equal-width panels show the active and
+upcoming steps on the left, with the live camera preview, actual velocity and
+actual position on the right. Progress counts completed steps and advances
+within timed velocity holds and waits; it is not an estimate of total run time.
+Position/Stop steps count when complete. The last percent is reserved for final
+standstill verification and video finalization. The active run reappears after a
+display restart; reopening Recipes during a run returns to this screen.
+Recipes → View run also opens the most recent run. When Imaging is enabled,
+successful completion opens that run's finalized video in a modal with
+play/pause, replay and seeking. View video reopens it after dismissal. Cancelled
+or faulted runs do not automatically open a video, and recording remains optional.
 
 ## Settings
 

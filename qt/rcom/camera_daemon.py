@@ -58,6 +58,7 @@ async def serve(args):
                     break
                 ident = None
                 try:
+                    payload = {}
                     message = json.loads(line)
                     if not isinstance(message, dict):
                         raise ValueError("Camera request must be an object")
@@ -76,8 +77,8 @@ async def serve(args):
                     else:
                         if message.get("action") == "start_recording":
                             recording_owner = message.get("token")
-                        await asyncio.shield(asyncio.wrap_future(worker.submit(message)))
-                    result = dict(type="result", id=ident, ok=True)
+                        payload = await asyncio.shield(asyncio.wrap_future(worker.submit(message)))
+                    result = dict(type="result", id=ident, ok=True, **payload)
                 except (ValueError, OSError, RuntimeError) as exc:
                     result = dict(type="result", id=ident, ok=False, error=str(exc))
                 async with write_lock:

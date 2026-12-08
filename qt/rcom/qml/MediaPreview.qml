@@ -14,6 +14,9 @@ Rectangle {
     color: Theme.background
     focus: visible
     property string sourceSide: ""
+    property string objectPrefix: "storagePreview"
+    property string heading: ""
+    signal closed()
     property string sourceUrl: ""
     property real zoom: 1
     readonly property var media: storageMediaBackend.stateData
@@ -30,6 +33,7 @@ Rectangle {
         if(!visible) return
         visible=false;control.mediaPreviewOpen=false
         storageMediaBackend.close();sourceUrl="";sourceSide=""
+        closed()
     }
     function clock(seconds) {
         var value=Math.max(0,Math.floor(seconds || 0))
@@ -42,10 +46,10 @@ Rectangle {
             Layout.fillWidth: true; spacing: 16
             ColumnLayout {
                 Layout.fillWidth: true; spacing: 5
-                Text { text: root.media.name || "Media preview"; Layout.fillWidth: true; elide: Text.ElideMiddle; color: Theme.text; font.pixelSize: 24 }
+                Text { text: root.heading || root.media.name || "Media preview"; Layout.fillWidth: true; elide: Text.ElideMiddle; color: Theme.text; font.pixelSize: 24 }
                 Text { text: (root.sourceSide==="usb" ? "USB" : "Local storage")+(root.media.width ? "  ·  "+root.media.width+" × "+root.media.height : "")+(root.video ? "  ·  Silent preview" : ""); color: Theme.muted; font.pixelSize: 13 }
             }
-            ActionButton { objectName: "storagePreviewClose"; text: "Close"; iconName: "minimize"; onClicked: root.close() }
+            ActionButton { objectName: root.objectPrefix+"Close"; text: "Close"; iconName: "minimize"; onClicked: root.close() }
         }
         Rectangle {
             Layout.fillWidth: true; Layout.fillHeight: true; color: "#000000"; radius: 9; border.color: Theme.line
@@ -56,7 +60,7 @@ Rectangle {
                 interactive: !root.video && root.zoom>1
                 boundsBehavior: Flickable.StopAtBounds
                 Image {
-                    objectName: "storagePreviewImage"
+                    objectName: root.objectPrefix+"Image"
                     width: viewport.contentWidth; height: viewport.contentHeight
                     source: root.visible ? root.media.nativeImage ? root.media.url : root.media.frameSource || "" : ""
                     sourceSize.width: Math.min(4096,Math.ceil(viewport.width*root.zoom))
@@ -72,10 +76,10 @@ Rectangle {
         }
         RowLayout {
             visible: root.video; Layout.fillWidth: true; spacing: 14
-            ActionButton { objectName: "storagePreviewPlayPause"; text: root.media.playing ? "Pause" : root.media.ended ? "Replay" : "Play"; iconName: root.media.playing ? "pause" : "play"; enabled: !root.media.loading && !root.media.error; onClicked: storageMediaBackend.togglePlayback() }
-            Text { objectName: "storagePreviewPosition"; text: root.clock(root.media.position); color: Theme.text; font.pixelSize: 14 }
+            ActionButton { objectName: root.objectPrefix+"PlayPause"; text: root.media.playing ? "Pause" : root.media.ended ? "Replay" : "Play"; iconName: root.media.playing ? "pause" : "play"; enabled: !root.media.loading && !root.media.error; onClicked: storageMediaBackend.togglePlayback() }
+            Text { objectName: root.objectPrefix+"Position"; text: root.clock(root.media.position); color: Theme.text; font.pixelSize: 14 }
             Slider {
-                id: timeline; objectName: "storagePreviewSeek"
+                id: timeline; objectName: root.objectPrefix+"Seek"
                 Layout.fillWidth: true; implicitHeight: 50; from: 0; to: Math.max(0.01,root.media.duration || 0)
                 enabled: !root.media.loading && !root.media.error && root.media.duration>0
                 Binding { target: timeline; property: "value"; value: root.media.position || 0; when: !timeline.pressed; restoreMode: Binding.RestoreNone }

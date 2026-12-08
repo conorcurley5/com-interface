@@ -557,6 +557,7 @@ class CameraWorker:
         try:
             if recorder:
                 summary = recorder.close()
+                summary["url"] = recorder.path.resolve().as_uri()
                 save_json(recorder.path.with_suffix(".json"), dict(self.recording_metadata, **summary, outcome=outcome))
         except Exception as exc:
             error = str(exc)
@@ -651,7 +652,7 @@ class CameraWorker:
                 raise ValueError("This recording belongs to another recipe")
             self.finish_recording(message.get("outcome", "completed"))
             self.refresh()
-            return
+            return dict(recording=dict(self.state["recording"]))
         if self.recorder and action not in ("feature_mode", "refresh", "request_parameters", "set_preview", "snapshot"):
             raise ValueError("Camera settings are locked while recipe imaging is active")
         if action == "start_recording":
@@ -835,8 +836,7 @@ class CameraWorker:
                     try:
                         if self.backend is None and message.get("action") not in ("set_preview", "feature_mode"):
                             raise ValueError("Camera SDK is not installed")
-                        self.dispatch(message)
-                        future.set_result({})
+                        future.set_result(self.dispatch(message) or {})
                     except Exception as exc:
                         LOG.warning("Camera request %s failed: %s", message.get("action"), exc)
                         self.update(error=str(exc))

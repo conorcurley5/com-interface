@@ -32,8 +32,6 @@ Item {
         control.send(root.mode===0 ? "speed" : "position",params)
     }
     readonly property bool previewActive: control.page===0
-    onPreviewActiveChanged: cameraBackend.setPreviewActive(previewActive)
-    Component.onDestruction: { if(cameraBackend) cameraBackend.setPreviewActive(false) }
     ColumnLayout {
         anchors.fill: parent; spacing: 16
         RowLayout {

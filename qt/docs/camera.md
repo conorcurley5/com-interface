@@ -136,6 +136,13 @@ trigger rates before wiring those signals. Lossless image-sequence capture remai
 
 ## Recipe video recording
 
+Successful recipe completion opens the finalized video in the console's run
+screen. The camera's `finish_recording` result includes the exact saved file URL;
+the motion service attaches it to that run's unique ID only after finalization.
+The console does not infer a filename from the latest Storage listing. Playback
+uses the same asynchronous FFmpeg preview as Storage, with play/pause, replay and
+seek controls. The file remains available in Storage → Videos after dismissal.
+
 Recipes → New recipe / Edit opens a full-screen editor. Options → Imaging adds
 an unnumbered panel above the motion steps. Its only overrides are Trigger mode
 (default **On**) and Exposure time (default **100 µs**). Sensor Width/Height/ROI,

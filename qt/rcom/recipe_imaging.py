@@ -81,7 +81,8 @@ class RecipeImaging:
     async def finish(self, outcome):
         try:
             if self.writer and not self.error:
-                await self.command("finish_recording", token=self.token, outcome=outcome)
+                result = await self.command("finish_recording", token=self.token, outcome=outcome)
+                return result.get("recording", {})
         finally:
             self.active = False
             try:

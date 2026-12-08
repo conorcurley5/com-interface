@@ -265,6 +265,9 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
         async def finish(outcome):
             self.assertEqual(outcome, "completed")
             self.assertTrue(c.standstill.snapshot()["settled"])
+            self.assertEqual(c.run["phase"], "finishing")
+            self.assertLess(c.snapshot()["run"]["progress"], 1)
+            return dict(url="file:///recordings/this-run.mp4", file="this-run.mp4", error="")
         session.start.side_effect, session.finish.side_effect = start, finish
         self.calls.clear()
         with patch("rcom.controller.RecipeImaging", return_value=session):
@@ -272,6 +275,22 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
         session.start.assert_awaited_once_with(recipe, True)
         session.finish.assert_awaited_once_with("completed")
         self.assertEqual(c.run["state"], "completed")
+        self.assertEqual(c.run["recording"]["url"], "file:///recordings/this-run.mp4")
+        self.assertEqual(c.run["steps"], recipe["steps"])
+        self.assertEqual(c.run["completedSteps"], 1)
+        self.assertTrue(c.run["runId"])
+        self.assertEqual(c.snapshot()["run"]["progress"], 1)
+
+    async def test_run_progress_counts_completed_steps_and_active_hold_and_freezes_on_stop(self):
+        c = self.controller
+        c.run = dict(state="running", started=90, elapsed=0, step=2, total=4,
+                     completedSteps=1, phase="holding", holdStarted=98, holdDuration=4)
+        with patch("rcom.controller.time.monotonic", return_value=100):
+            self.assertEqual(c.snapshot()["run"]["progress"], 0.375)
+            c.run.update(state="cancelled", elapsed=9)
+            self.assertEqual(c.snapshot()["run"]["progress"], 0.3125)
+        c.run.update(state="completed", completedSteps=4, phase="completed")
+        self.assertEqual(c.snapshot()["run"]["progress"], 1)
 
     async def test_imaging_setup_failure_prevents_motion(self):
         c = self.controller
@@ -305,6 +324,9 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
             try:
                 await asyncio.wait_for(cleanup.wait(), 2)
                 self.assertEqual(c.device.state["targetVelocity"], 0)
+                progress = c.snapshot()["run"]["progress"]
+                await asyncio.sleep(0.15)
+                self.assertEqual(c.snapshot()["run"]["progress"], progress)
             finally:
                 release.set()
                 await stop

@@ -75,6 +75,7 @@ Item {
                     Text { text: "Recipe details"; color: Theme.text; font.pixelSize: 29; font.weight: Font.Medium }
                 }
                 Item { Layout.fillWidth: true }
+                ActionButton { objectName: "viewRecipeRunButton"; text: "View run"; visible: control.run.state!=="idle"; onClicked: control.page=4 }
                 ActionButton { objectName: "newRecipeButton"; text: "+  New recipe"; primary: true; enabled: backend.serviceConnected && !control.data.busy; onClicked: editor.edit(null) }
             }
             Panel {
