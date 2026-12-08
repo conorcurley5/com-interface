@@ -836,8 +836,12 @@ def main():
     keyboard.setProperty("value"," spaced secret! ")
     click("settingsTextDoneButton")
     assert keyboard.property("value")==""
+    # Rescanning can replace the strongest BSSID without losing the selected SSID.
+    backend.data["hostSettings"]["network"]["networks"][0].update(bssid="AA:BB:CC:DD:EE:09",strength=96)
+    backend.changed.emit()
+    QTest.qWait(30)
     click("wifiConnectButton")
-    assert backend.actions[-1]==("network_connect",dict(interface="wlan0",bssid="AA:BB:CC:DD:EE:01",password=" spaced secret! "))
+    assert backend.actions[-1]==("network_connect",dict(interface="wlan0",bssid="AA:BB:CC:DD:EE:09",password=" spaced secret! "))
     click("wifiDisconnectButton")
     assert backend.actions[-1][0]=="network_disconnect"
     click("settingsItem_network_status")

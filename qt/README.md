@@ -352,11 +352,17 @@ Each profile is applied before its move. Manual `speed` and `position` actions
 accept the same optional profile fields and use instrument defaults when omitted.
 The Control page starts with those defaults and allows separate edits for speed
 and position moves. Saving changed motion defaults in Settings resets these edits.
-Consecutive speed steps transition directly between targets; no stop is inserted
-after a speed hold. A Wait explicitly stops and verifies standstill before its
-timer starts. Position-mode changes, explicit Stop steps and the end of every run
-still stop the motor. Wait and Stop have no profile fields. Quick-stop deceleration
-remains an instrument setting.
+Consecutive velocity steps transition directly between targets for any number of
+steps. Changed acceleration/deceleration values are written directly to the drive
+without running the full configuration macro (which clears the target velocity).
+Consecutive position steps also retain their mode and update profile registers
+in place; each move still waits for arrival at its target. Missing optional mode
+telemetry does not discard an acknowledged configuration. Confirmed configuration
+loss during consecutive steps faults the run instead of reconfiguring and resuming.
+A Wait explicitly stops and verifies standstill before its timer starts. Mode
+changes, explicit Stop steps and the end of every run still stop the motor. Wait
+and Stop have no profile fields. Quick-stop deceleration remains an instrument
+setting.
 
 An optional recipe-level `imaging` object has `trigger_mode` (`"On"` by default)
 and `exposure_time` (100 µs by default). It records a full-resolution MP4 in

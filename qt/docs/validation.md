@@ -1,5 +1,24 @@
 # Validation — 27 November 2026
 
+## Recipe transitions and Wi-Fi grouping (2026-12-08)
+
+- A five-step velocity sequence (500 → 1500 → 2000 → 1200 → 1800) with
+  changing ramps uses one full mode configuration, with no Stop or full
+  reconfiguration between targets. Six steps with omitted optional telemetry
+  also retain the acknowledged setup. The simulator models the real firmware's
+  target reset on full configuration to catch this regression.
+- Four position steps retain their configuration while still waiting for each
+  target. Profile-write failures and confirmed mode loss stop/fault the run
+  without advancing or silently reconfiguring. Manual moves restore default
+  ramps through direct register updates.
+- Network scan tests cover duplicate SSIDs, strongest BSSID selection, a weaker
+  connected AP, equal-strength ties, escaped SSIDs and distinct letter case.
+  The QML smoke test replaces the selected SSID's BSSID and verifies Connect
+  uses the new strongest AP while retaining the password.
+- All 215 unit tests pass, including 36 backend and 21 settings tests. QML
+  interactions and renders pass at 1280×800 and 1024×600. Physical drive
+  transitions and live Wi-Fi scanning still require a Pi check.
+
 ## Telemetry timeout diagnostics (2026-12-07)
 
 - Added a single detailed log entry before telemetry timeout closes the link:

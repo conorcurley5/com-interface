@@ -9,8 +9,8 @@ Item {
     property var host: control.hostSettings
     property var network: control.networkSettings
     property var networks: network.networks || []
-    property string selectedBssid: ""
-    property var selected: networks.filter(function(n){return n.bssid===root.selectedBssid})[0] || null
+    property string selectedSsid: ""
+    property var selected: networks.filter(function(n){return n.ssid===root.selectedSsid})[0] || null
     property string password: ""
     property bool working: Boolean(host.busy) || !backend.serviceConnected
     onVisibleChanged: { if(!visible) password="" }
@@ -53,8 +53,8 @@ Item {
                         width: ListView.view.width; height: 76
                         objectName: "wifiNetwork_"+index
                         enabled: !root.working
-                        onClicked: { root.selectedBssid=modelData.bssid; root.password="" }
-                        background: Rectangle { color: root.selectedBssid===row.modelData.bssid ? Theme.accentSurface : row.down ? Theme.raised : Theme.inset; radius: 9; border.width: 1; border.color: root.selectedBssid===row.modelData.bssid ? Theme.accent : "transparent" }
+                        onClicked: { root.selectedSsid=modelData.ssid; root.password="" }
+                        background: Rectangle { color: root.selectedSsid===row.modelData.ssid ? Theme.accentSurface : row.down ? Theme.raised : Theme.inset; radius: 9; border.width: 1; border.color: root.selectedSsid===row.modelData.ssid ? Theme.accent : "transparent" }
                         contentItem: RowLayout {
                             spacing: 12
                             ColumnLayout {

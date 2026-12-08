@@ -129,7 +129,7 @@ class InstrumentSettingsTests(unittest.IsolatedAsyncioTestCase):
 
 
 class NetworkTests(unittest.IsolatedAsyncioTestCase):
-    def make_network(self, fail=False):
+    def make_network(self, fail=False, scan_output=None):
         self.calls = []
         self.password_files = []
         async def runner(*args, **kwargs):
@@ -146,7 +146,7 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
             if args[-2:] == ("device", "status"):
                 return "wlan0:wifi:connected"
             if "IN-USE,SSID,SIGNAL,SECURITY,BSSID" in args:
-                return "*:Lab\\: West:88:WPA2:AA\\:BB\\:CC\\:DD\\:EE\\:01"
+                return scan_output if scan_output is not None else "*:Lab\\: West:88:WPA2:AA\\:BB\\:CC\\:DD\\:EE\\:01"
             if "IP4.ADDRESS,GENERAL.CONNECTION" in args:
                 return "IP4.ADDRESS[1]:192.168.1.42/24\nGENERAL.CONNECTION:Lab\\: West"
             return ""
@@ -165,6 +165,36 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(network.state["address"], "192.168.1.42/24")
         self.assertTrue(any("rescan" in args for args in self.calls))
         self.assertEqual(split_nmcli(r"A\\B\:C:value"), ["A\\B:C", "value"])
+
+    async def test_scan_shows_strongest_ap_per_ssid_and_preserves_connected_badge(self):
+        network = self.make_network(scan_output="\n".join([
+            r"*:Lab\: West:35:WPA2:AA\:BB\:CC\:DD\:EE\:01",
+            r":Lab\: West:92:WPA2:AA\:BB\:CC\:DD\:EE\:02",
+            r":Lab\: West:60:WPA2:AA\:BB\:CC\:DD\:EE\:03",
+            r":Guest:95::AA\:BB\:CC\:DD\:EE\:04",
+            r":Guest:70::AA\:BB\:CC\:DD\:EE\:05",
+            r":lab\: West:45:WPA2:AA\:BB\:CC\:DD\:EE\:06",
+            r"::100::AA\:BB\:CC\:DD\:EE\:07",
+        ]))
+        with patch("rcom.settings.sys.platform", "linux"), patch("rcom.settings.shutil.which", return_value="/usr/bin/nmcli"):
+            await network.refresh(scan=True)
+        self.assertEqual(network.state["networks"], [
+            dict(ssid="Lab: West", strength=92, security="WPA2", bssid="AA:BB:CC:DD:EE:02", active=True),
+            dict(ssid="Guest", strength=95, security="Open", bssid="AA:BB:CC:DD:EE:04", active=False),
+            dict(ssid="lab: West", strength=45, security="WPA2", bssid="AA:BB:CC:DD:EE:06", active=False),
+        ])
+        await network.connect(dict(interface="wlan0", bssid="AA:BB:CC:DD:EE:04", password=""))
+        self.assertIn("AA:BB:CC:DD:EE:04", self.calls[-1])
+
+    async def test_equal_strength_aps_prefer_connected_ap_regardless_of_scan_order(self):
+        rows = [r":Lab:80:WPA2:AA\:BB\:CC\:DD\:EE\:01", r"*:Lab:80:WPA2:AA\:BB\:CC\:DD\:EE\:02"]
+        for order in (rows, list(reversed(rows))):
+            network = self.make_network(scan_output="\n".join(order))
+            with patch("rcom.settings.sys.platform", "linux"), patch("rcom.settings.shutil.which", return_value="/usr/bin/nmcli"):
+                await network.refresh()
+            self.assertEqual(len(network.state["networks"]), 1)
+            self.assertEqual(network.state["networks"][0]["bssid"], "AA:BB:CC:DD:EE:02")
+            self.assertTrue(network.state["networks"][0]["active"])
 
     async def test_password_file_is_private_removed_and_never_in_arguments(self):
         network = self.make_network()

@@ -147,16 +147,97 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(abs(self.controller.status["velocityActual"]),1)
 
     async def test_consecutive_speed_steps_never_stop_between_targets(self):
-        recipe = validate_recipe(dict(name="Direct speed transitions", steps=[
-            dict(kind="speed", value=100, duration=0.1, acceleration=100, deceleration=200),
-            dict(kind="speed", value=200, duration=0.1, acceleration=300, deceleration=400)]), self.config)
+        c = self.controller
+        config = replace(self.config, max_speed=3000)
+        c.config = c.store.config = config
+        values = [500, 1500, 2000, 1200, 1800]
+        steps = [dict(kind="speed", value=value, duration=0.1, acceleration=100+i*100, deceleration=200+i*200)
+                 for i, value in enumerate(values)]
+        recipe = validate_recipe(dict(name="Long velocity sequence", steps=steps), config)
+        self.calls.clear()
+        await c.run_recipe(recipe)
+        targets = [i for i, (cmd, _) in enumerate(self.calls) if cmd == "set_velocity"]
+        self.assertEqual([self.calls[i][1]["value"] for i in targets], values)
+        self.assertEqual(sum(cmd == "configure_velocity" for cmd, _ in self.calls), 1)
+        for previous, following in zip(targets, targets[1:]):
+            between = [cmd for cmd, _ in self.calls[previous+1:following]]
+            self.assertNotIn("stop", between)
+            self.assertNotIn("configure_velocity", between)
+            self.assertIn("sdo_write", between)
+        self.assertEqual([cmd for cmd, _ in self.calls].count("stop"), 2)
+        self.assertEqual(c.device.profile_registers["6083"], steps[-1]["acceleration"])
+        self.assertEqual(c.device.profile_registers["6084"], steps[-1]["deceleration"])
+
+    async def test_long_velocity_sequence_with_sparse_telemetry_keeps_configuration(self):
+        c = self.controller
+        request, status = c.device.request, c.on_status
+        def sparse(values):
+            return {key: value for key, value in values.items() if key not in ("modeDisplay", "velocityConfigured", "positionConfigured")}
+        async def reply(cmd, **kwargs):
+            result = await request(cmd, **kwargs)
+            return sparse(result) if cmd == "get_status" else result
+        c.device.on_status = lambda values: status(sparse(values))
+        values = [10, 30, 50, 20, 40, 60]
+        recipe = validate_recipe(dict(name="Sparse telemetry", steps=[dict(kind="speed", value=v, duration=0.1) for v in values]), self.config)
+        self.calls.clear()
+        with patch.object(c.device, "request", side_effect=reply):
+            await c.run_recipe(recipe)
+        self.assertEqual([kw["value"] for cmd, kw in self.calls if cmd == "set_velocity"], values)
+        self.assertEqual(sum(cmd == "configure_velocity" for cmd, _ in self.calls), 1)
+        self.assertFalse(any(cmd == "sdo_write" for cmd, _ in self.calls))
+        self.assertEqual(sum(cmd == "stop" for cmd, _ in self.calls), 2)
+
+    async def test_consecutive_positions_retain_mode_without_extra_halt_or_reconfiguration(self):
+        steps = [dict(kind="position", value=value, acceleration=100+i, deceleration=200+i, position_velocity=300+i)
+                 for i, value in enumerate((10, 20, 30, 5))]
+        recipe = validate_recipe(dict(name="Position sequence", steps=steps), self.config)
         self.calls.clear()
         await self.controller.run_recipe(recipe)
-        targets = [i for i, (cmd, _) in enumerate(self.calls) if cmd == "set_velocity"]
-        between = [cmd for cmd, _ in self.calls[targets[0]+1:targets[1]]]
-        self.assertNotIn("stop", between)
-        self.assertIn("configure_velocity", between)
-        self.assertEqual([cmd for cmd, _ in self.calls].count("stop"), 2)
+        targets = [i for i, (cmd, _) in enumerate(self.calls) if cmd == "move_abs"]
+        self.assertEqual([self.calls[i][1]["position"] for i in targets], [10, 20, 30, 5])
+        self.assertEqual(sum(cmd == "configure_position" for cmd, _ in self.calls), 1)
+        for previous, following in zip(targets, targets[1:]):
+            between = [cmd for cmd, _ in self.calls[previous+1:following]]
+            self.assertNotIn("stop", between)
+            self.assertNotIn("configure_position", between)
+            self.assertIn("wait_target", between)
+        self.assertEqual(self.controller.device.profile_registers["6081"], steps[-1]["position_velocity"])
+
+    async def test_failed_live_profile_write_stops_instead_of_reconfiguring_or_advancing(self):
+        c = self.controller
+        recipe = validate_recipe(dict(name="Profile failure", steps=[
+            dict(kind="speed", value=10, duration=0.1, acceleration=100, deceleration=200),
+            dict(kind="speed", value=20, duration=0.1, acceleration=300, deceleration=400)]), self.config)
+        request = c.device.request
+        async def fail(cmd, **kwargs):
+            if cmd == "sdo_write" and kwargs["index"] == "6084":
+                raise DeviceError("Ramp write failed")
+            return await request(cmd, **kwargs)
+        self.calls.clear()
+        with patch.object(c.device, "request", side_effect=fail):
+            await c._execute("run_recipe", lambda: c.run_recipe(recipe))
+        self.assertEqual([kw["value"] for cmd, kw in self.calls if cmd == "set_velocity"], [10])
+        self.assertEqual(sum(cmd == "configure_velocity" for cmd, _ in self.calls), 1)
+        self.assertEqual(c.run["state"], "faulted")
+        self.assertTrue(c.recovery_required)
+        self.assertFalse(c.velocity_settings_applied)
+        self.assertEqual(c.device.state["targetVelocity"], 0)
+
+    async def test_lost_mode_faults_recipe_instead_of_resetting_and_resuming(self):
+        c = self.controller
+        recipe = validate_recipe(dict(name="Mode loss", steps=[dict(kind="speed", value=v, duration=0.1) for v in (10, 20, 30)]), self.config)
+        hold = c.hold
+        async def change_mode(duration):
+            await hold(duration)
+            c.device.state.update(modeDisplay=1, velocityConfigured=False)
+            await c.fresh_status()
+        self.calls.clear()
+        with patch.object(c, "hold", side_effect=change_mode):
+            await c._execute("run_recipe", lambda: c.run_recipe(recipe))
+        self.assertEqual(sum(cmd == "configure_velocity" for cmd, _ in self.calls), 1)
+        self.assertEqual([kw["value"] for cmd, kw in self.calls if cmd == "set_velocity"], [10])
+        self.assertEqual(c.run["state"], "faulted")
+        self.assertIn("mode/configuration was lost", c.error)
 
     async def test_wait_stops_before_starting_its_timer(self):
         recipe = validate_recipe(dict(name="Stationary wait", steps=[dict(kind="speed", value=100, duration=0.1),
@@ -255,18 +336,25 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
             dict(kind="position", value=20, acceleration=777, deceleration=888, position_velocity=200),
             dict(kind="position", value=0)]), self.config)
         self.calls.clear()
-        await c.run_recipe(recipe)
-        velocity = [kw for cmd, kw in self.calls if cmd == "configure_velocity"]
-        position = [kw for cmd, kw in self.calls if cmd == "configure_position"]
-        self.assertEqual([(kw["acceleration"], kw["deceleration"]) for kw in velocity],
+        profiles = []
+        request = c.device.request
+        async def capture(cmd, **kwargs):
+            result = await request(cmd, **kwargs)
+            if cmd in ("set_velocity", "move_abs"):
+                profiles.append((cmd, dict(c.device.profile_registers)))
+            return result
+        with patch.object(c.device, "request", side_effect=capture):
+            await c.run_recipe(recipe)
+        velocity = [registers for cmd, registers in profiles if cmd == "set_velocity"]
+        position = [registers for cmd, registers in profiles if cmd == "move_abs"]
+        self.assertEqual([(r["6083"], r["6084"]) for r in velocity],
                          [(111, 222), (333, 444), (self.config.acceleration, self.config.deceleration)])
-        self.assertTrue(all(kw["quickStopDeceleration"] == self.config.quick_stop_deceleration for kw in velocity))
-        self.assertEqual([(kw["profileAcceleration"], kw["profileDeceleration"], kw["profileVelocity"]) for kw in position],
+        self.assertTrue(all(r["6085"] == self.config.quick_stop_deceleration for r in velocity))
+        self.assertEqual([(r["6083"], r["6084"], r["6081"]) for r in position],
                          [(555, 666, 100), (777, 888, 200),
                           (self.config.acceleration, self.config.deceleration, self.config.position_velocity)])
-        motion = [(cmd, kw) for cmd, kw in self.calls if cmd in ("configure_velocity", "set_velocity", "configure_position", "move_abs", "wait_target")]
-        self.assertEqual([cmd for cmd, _ in motion],
-                         ["configure_velocity", "set_velocity"]*3 + ["configure_position", "move_abs", "wait_target"]*3)
+        self.assertEqual(sum(cmd == "configure_velocity" for cmd, _ in self.calls), 1)
+        self.assertEqual(sum(cmd == "configure_position" for cmd, _ in self.calls), 1)
         self.assertEqual(c.run["state"], "completed")
         self.assertEqual(c.config, self.config)
 
@@ -280,13 +368,11 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
                 await c.run_recipe(validate_recipe(dict(name="Custom", steps=[step]), self.config))
                 self.calls.clear()
                 await (c.speed(0) if kind == "speed" else c.position(0))
-                command = "configure_velocity" if kind == "speed" else "configure_position"
-                settings = [kw for cmd, kw in self.calls if cmd == command]
-                self.assertEqual(len(settings), 1)
-                self.assertEqual(settings[0]["acceleration" if kind == "speed" else "profileAcceleration"], self.config.acceleration)
-                self.assertEqual(settings[0]["deceleration" if kind == "speed" else "profileDeceleration"], self.config.deceleration)
+                self.assertFalse(any(cmd.startswith("configure_") for cmd, _ in self.calls))
+                self.assertEqual(c.device.profile_registers["6083"], self.config.acceleration)
+                self.assertEqual(c.device.profile_registers["6084"], self.config.deceleration)
                 if kind == "position":
-                    self.assertEqual(settings[0]["profileVelocity"], self.config.position_velocity)
+                    self.assertEqual(c.device.profile_registers["6081"], self.config.position_velocity)
 
     async def test_profiles_are_cached_only_until_changed_or_mode_switched(self):
         c = self.controller

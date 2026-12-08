@@ -186,12 +186,43 @@ class Controller:
         result = await self.device.request("get_status", timeout=3)
         self.on_status(result.get("status", result))
 
-    async def configure_velocity(self, acceleration=None, deceleration=None):
+    async def profile_active(self, mode, configured):
+        """Use acknowledged setup; missing optional telemetry is not a reset."""
+        applied = self.velocity_settings_applied if mode == 3 else self.position_settings_applied
+        if not applied:
+            return False
+        if self.status.get("modeDisplay", mode) != mode or self.status.get(configured) is False:
+            # A queued telemetry packet can predate the configuration reply.
+            # Confirm a reported mode/configuration loss before acting on it.
+            await self.fresh_status()
+        return self.status.get("modeDisplay", mode) == mode and self.status.get(configured) is not False
+
+    async def update_profile(self, previous, profile, registers):
+        """Change only ramp/profile registers, without disabling the drive or PDOs."""
+        self.velocity_settings_applied = self.position_settings_applied = False
+        for old, value, index in zip(previous, profile, registers):
+            if old != value:
+                await self.device.request("sdo_write", index=index, sub=0, type="u32", value=value)
+
+    async def configure_velocity(self, acceleration=None, deceleration=None, *, continuation=False):
         c = self.config
         acceleration = number(c.acceleration if acceleration is None else acceleration, 1, 2**31-1, "Acceleration", integer=True)
         deceleration = number(c.deceleration if deceleration is None else deceleration, 1, 2**31-1, "Deceleration", integer=True)
         profile = (c.max_speed, acceleration, deceleration, c.quick_stop_deceleration)
-        if not self.velocity_settings_applied or self.velocity_profile != profile or self.status.get("modeDisplay") != 3 or not self.status.get("velocityConfigured"):
+        active = await self.profile_active(3, "velocityConfigured")
+        if continuation and not active:
+            raise DeviceError("Velocity mode/configuration was lost during the recipe; recover before continuing")
+        if active and self.velocity_profile and (self.velocity_profile[0], self.velocity_profile[3]) == (profile[0], profile[3]):
+            if self.velocity_profile != profile:
+                await self.update_profile(self.velocity_profile[1:3], profile[1:3], ("6083", "6084"))
+                self.velocity_profile = profile
+                self.velocity_settings_applied = True
+        else:
+            if continuation:
+                raise DeviceError("Velocity limits changed during the recipe; recover before continuing")
+            if self.position_settings_applied or self.status.get("modeDisplay") == 1:
+                await self.device.request("stop", priority=True)
+                await self.wait_stopped()
             # Modes share drive profile registers; invalidate before writing, including on failure.
             self.velocity_settings_applied = self.position_settings_applied = False
             await self.device.request("configure_velocity", maxVelocity=c.max_speed,
@@ -222,13 +253,13 @@ class Controller:
         self.standstill.observe(value, self.status.get("moving", False))
         return value
 
-    async def speed(self, value, *, acceleration=None, deceleration=None):
+    async def speed(self, value, *, acceleration=None, deceleration=None, continuation=False):
         value = number(value, -self.config.max_speed, self.config.max_speed, "Velocity", integer=True)
         await self.ensure_ready()
-        await self.configure_velocity(acceleration, deceleration)
+        await self.configure_velocity(acceleration, deceleration, continuation=continuation)
         await self.device.request("set_velocity", value=value)
 
-    async def position(self, value, *, acceleration=None, deceleration=None, position_velocity=None):
+    async def position(self, value, *, acceleration=None, deceleration=None, position_velocity=None, continuation=False):
         c = self.config
         value = number(value, c.min_position, c.max_position, "Position", integer=True)
         acceleration = number(c.acceleration if acceleration is None else acceleration, 1, 2**31-1, "Acceleration", integer=True)
@@ -236,15 +267,24 @@ class Controller:
         position_velocity = number(c.position_velocity if position_velocity is None else position_velocity, 1, c.max_speed, "Positioning velocity", integer=True)
         profile = (position_velocity, acceleration, deceleration)
         await self.ensure_ready()
-        await self.device.request("stop", priority=True)
-        await self.wait_stopped()
-        if not self.position_settings_applied or self.position_profile != profile or self.status.get("modeDisplay") != 1 or not self.status.get("positionConfigured"):
+        active = await self.profile_active(1, "positionConfigured")
+        if continuation and (not active or self.position_profile is None):
+            raise DeviceError("Position mode/configuration was lost during the recipe; recover before continuing")
+        if active and self.position_profile:
+            if self.position_profile != profile:
+                await self.update_profile(self.position_profile, profile, ("6081", "6083", "6084"))
+                self.position_profile = profile
+                self.position_settings_applied = True
+        else:
+            await self.device.request("stop", priority=True)
+            await self.wait_stopped()
             self.velocity_settings_applied = self.position_settings_applied = False
             await self.device.request("configure_position", profileVelocity=position_velocity,
                 profileAcceleration=acceleration, profileDeceleration=deceleration, endVelocity=0,
                 motionProfileType=0)
             self.position_profile = profile
             self.position_settings_applied = True
+            await self.fresh_status()
         await self.device.request("move_abs", position=value)
         # move_abs acknowledges the setpoint, not arrival at the target.
         await self.device.request("wait_target", timeoutMs=c.position_timeout*1000,
@@ -346,7 +386,8 @@ class Controller:
             self.run["step"] = index + 1
             kind = step["kind"]
             if kind == "speed":
-                await self.speed(step["value"], acceleration=step.get("acceleration"), deceleration=step.get("deceleration"))
+                await self.speed(step["value"], acceleration=step.get("acceleration"), deceleration=step.get("deceleration"),
+                                 continuation=index>0 and recipe["steps"][index-1]["kind"] == "speed")
                 # Duration is a hold after measured target speed is attained.
                 deadline = time.monotonic() + 60
                 while True:
@@ -361,7 +402,8 @@ class Controller:
                 await self.hold(step["duration"])
             elif kind == "position":
                 await self.position(step["value"], acceleration=step.get("acceleration"),
-                                    deceleration=step.get("deceleration"), position_velocity=step.get("position_velocity"))
+                                    deceleration=step.get("deceleration"), position_velocity=step.get("position_velocity"),
+                                    continuation=index>0 and recipe["steps"][index-1]["kind"] == "position")
             elif kind == "stop":
                 await self.device.request("stop", priority=True)
                 await self.wait_stopped()

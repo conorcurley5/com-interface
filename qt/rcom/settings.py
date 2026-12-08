@@ -85,7 +85,16 @@ class NetworkSettings:
                 continue
             networks.append(dict(active=row[0] == "*", ssid=row[1], strength=int(row[2] or 0),
                                  security=row[3] or "Open", bssid=row[4]))
-        self.state["networks"] = sorted(networks, key=lambda n: (not n["active"], -n["strength"], n["ssid"]))
+        strongest = {}
+        connected_ssids = {network["ssid"] for network in networks if network["active"]}
+        for network in networks:
+            previous = strongest.get(network["ssid"])
+            if previous is None or (network["strength"], network["active"]) > (previous["strength"], previous["active"]):
+                strongest[network["ssid"]] = network
+        # A connection belongs to the SSID even if another AP has a stronger
+        # signal. Keep its connected badge while showing the strongest AP.
+        visible = [dict(network, active=ssid in connected_ssids) for ssid, network in strongest.items()]
+        self.state["networks"] = sorted(visible, key=lambda n: (not n["active"], -n["strength"], n["ssid"]))
         details = await self.nm("-t", "-f", "IP4.ADDRESS,GENERAL.CONNECTION", "device", "show", interface)
         values = [split_nmcli(line) for line in details.splitlines()]
         self.state["address"] = ", ".join(row[1] for row in values if len(row) == 2 and row[0].startswith("IP4.ADDRESS"))

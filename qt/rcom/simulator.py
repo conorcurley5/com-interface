@@ -20,6 +20,7 @@ class SimulatedDevice:
             torqueActual=0, targetTorque=0, homingConfigured=False,
             positionConfigured=False, velocityConfigured=False, maxVelocity=0)
         self.goal = None
+        self.profile_registers = {}
 
     async def run(self):
         self.online = True
@@ -55,7 +56,7 @@ class SimulatedDevice:
             return dict(s, ok=True, type="status")
         if cmd == "sdo_read":
             index=str(params.get("index", "6041")).upper()
-            value=s["velocityActual"] if index=="606C" else s["positionActual"] if index=="6064" else s["statusword"]
+            value=s["velocityActual"] if index=="606C" else s["positionActual"] if index=="6064" else s["modeDisplay"] if index=="6061" else self.profile_registers[index] if index in self.profile_registers else s["statusword"]
             return dict(ok=True, value=int(value))
         if cmd == "get_errors":
             return dict(ok=True, cached=True, faults=[0, 0, 0, 0])
@@ -67,11 +68,25 @@ class SimulatedDevice:
             if not s["homingConfigured"]:
                 raise DeviceError("homing_not_configured")
             await asyncio.sleep(0.25)
-            s.update(homed=True, enabled=True, positionActual=0, statusword=0x1427)
+            s.update(homed=True, enabled=True, positionActual=0, statusword=0x1427, modeDisplay=6,
+                     velocityConfigured=False, positionConfigured=False)
         elif cmd == "configure_velocity":
-            s.update(velocityConfigured=True, maxVelocity=params["maxVelocity"], modeDisplay=3)
+            # The real firmware disables/reconfigures the drive and clears the
+            # PDO target. Model that interruption so recipe regressions catch it.
+            s.update(velocityConfigured=True, positionConfigured=False, maxVelocity=params["maxVelocity"], modeDisplay=3, targetVelocity=0)
+            self.goal = None
+            self.profile_registers.update({"6080": params["maxVelocity"], "6083": params["acceleration"],
+                                           "6084": params["deceleration"], "6085": params["quickStopDeceleration"]})
         elif cmd == "configure_position":
-            s.update(positionConfigured=True, modeDisplay=1)
+            s.update(positionConfigured=True, velocityConfigured=False, modeDisplay=1, targetVelocity=0)
+            self.goal = None
+            self.profile_registers.update({"6081": params["profileVelocity"], "6083": params["profileAcceleration"],
+                                           "6084": params["profileDeceleration"]})
+        elif cmd == "sdo_write":
+            index = str(params["index"]).upper()
+            if index not in ("6081", "6083", "6084") or params.get("sub") != 0 or params.get("type") != "u32":
+                raise DeviceError("unsupported_profile_register")
+            self.profile_registers[index] = params["value"]
         elif cmd == "set_velocity":
             s["targetVelocity"] = params["value"]
         elif cmd == "move_abs":

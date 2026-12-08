@@ -162,9 +162,12 @@ installation defaults.
 
 The Network section works with NetworkManager (`nmcli`) on Linux; an unavailable
 adapter/service/permission is reported in the UI. It refreshes automatically
-without forcing repeated scans. Scan explicitly requests a new scan. Multiple
-access points with the same name remain distinguishable by BSSID. Hidden SSIDs
-are not listed.
+without forcing repeated scans. Scan explicitly requests a new scan. Each SSID
+appears once, using its strongest access point's signal, security and BSSID.
+Equal signals prefer the connected access point. The connected badge remains
+visible when the adapter is connected to a weaker access point for that SSID.
+Selection follows the SSID across rescans, so Connect uses its currently strongest
+access point. Hidden SSIDs are not listed.
 
 Open networks and WPA2/WPA3 Personal networks can be joined. Leave the password
 empty to use an existing NetworkManager connection profile. Enterprise/802.1X
