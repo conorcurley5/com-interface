@@ -24,8 +24,13 @@ class SoftwareUpdateTests(unittest.IsolatedAsyncioTestCase):
         self.controller = SimpleNamespace(snapshot=lambda: self.snapshot, dispatch=AsyncMock(return_value={}))
         self.properties = "LoadState=loaded\nActiveState=inactive\nResult=success\nJob=0\n"
         self.calls = []
+        self.remote = "a"*40+"\trefs/heads/main\n"
         async def runner(*args, **kwargs):
             self.calls.append(args)
+            if "ls-remote" in args:
+                self.assertEqual(kwargs["environment"]["GIT_TERMINAL_PROMPT"], "0")
+                self.assertEqual(kwargs["timeout"], 15)
+                return self.remote
             if "start" in args:
                 self.properties = "LoadState=loaded\nActiveState=activating\nResult=success\nJob=123\n"
                 return ""
@@ -55,6 +60,103 @@ class SoftwareUpdateTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(restarted.state["busy"])
         self.assertEqual(restarted.state["installedCommit"], "abc123")
         self.assertEqual(restarted.state["phase"], "completed")
+
+    async def check(self):
+        self.updates.dispatch(dict(action="software_update_check", repository="untrusted", branch="ignored"))
+        await self.updates.check_task
+
+    async def test_matching_and_different_commits_are_compared_without_installing(self):
+        for installed, comparison in (("a"*40, "up_to_date"), ("b"*40, "update_available")):
+            self.status.write_text(json.dumps(dict(installedCommit=installed)))
+            await self.check()
+            self.assertEqual(self.updates.state["latestCommit"], "a"*40)
+            self.assertEqual(self.updates.state["comparison"], comparison)
+            self.assertEqual(self.updates.state["updateAvailable"], comparison == "update_available")
+            self.assertTrue(self.updates.state["checkedAt"])
+            self.assertFalse(self.updates.state["busy"])
+        self.assertFalse(any("start" in call for call in self.calls))
+        request = next(call for call in self.calls if "ls-remote" in call)
+        self.assertEqual(request[-2:], ("https://github.com/org/repo.git", "refs/heads/main"))
+
+    async def test_unknown_installed_version_is_never_reported_as_current(self):
+        await self.check()
+        self.assertEqual(self.updates.state["comparison"], "installed_unknown")
+        self.assertIsNone(self.updates.state["updateAvailable"])
+        self.assertEqual(self.updates.state["latestCommit"], "a"*40)
+
+    async def test_failed_check_keeps_install_available_and_error_survives_status_polling(self):
+        self.status.write_text(json.dumps(dict(installedCommit="a"*40)))
+        await self.check()
+        original = self.updates.runner
+        async def offline(*args, **kwargs):
+            if "ls-remote" in args:
+                raise asyncio.TimeoutError()
+            return await original(*args, **kwargs)
+        self.updates.runner = offline
+        await self.check()
+        await self.updates.refresh()
+        self.assertEqual(self.updates.state["comparison"], "error")
+        self.assertIsNone(self.updates.state["updateAvailable"])
+        self.assertTrue(self.updates.state["checkError"])
+        self.assertEqual(self.updates.state["latestCommit"], "a"*40)
+        self.assertTrue(self.updates.state["available"])
+        self.assertFalse(self.updates.state["busy"])
+        self.assertEqual(self.updates.state["error"], "")
+
+    async def test_empty_or_invalid_remote_response_cannot_report_up_to_date(self):
+        for output in ("", "garbage\trefs/heads/main", "a"*40+"\trefs/heads/another"):
+            self.remote = output
+            await self.check()
+            self.assertEqual(self.updates.state["comparison"], "error")
+            self.assertTrue(self.updates.state["checkError"])
+
+    async def test_check_does_not_lock_motion_and_duplicate_checks_are_refused(self):
+        release = asyncio.Event()
+        original = self.updates.runner
+        async def slow(*args, **kwargs):
+            if "ls-remote" in args:
+                await release.wait()
+            return await original(*args, **kwargs)
+        self.updates.runner = slow
+        self.snapshot.update(busy=True, status=dict(velocityActual=500), run=dict(state="running"))
+        self.updates.dispatch(dict(action="software_update_check"))
+        try:
+            self.assertTrue(self.updates.state["checking"])
+            self.assertFalse(self.updates.state["busy"])
+            with self.assertRaisesRegex(ValueError, "check"):
+                self.updates.dispatch(dict(action="software_update_check"))
+            with self.assertRaisesRegex(ValueError, "check"):
+                self.updates.dispatch(dict(action="software_update"))
+        finally:
+            release.set()
+            await self.updates.check_task
+        self.assertFalse(self.updates.state["checking"])
+        self.assertFalse(any("start" in call for call in self.calls))
+
+    async def test_local_refresh_recompares_after_install_without_polling_github(self):
+        self.status.write_text(json.dumps(dict(installedCommit="b"*40)))
+        await self.check()
+        self.assertEqual(self.updates.state["comparison"], "update_available")
+        self.status.write_text(json.dumps(dict(installedCommit="a"*40, phase="completed")))
+        await self.updates.refresh()
+        await self.updates.refresh()
+        self.assertEqual(self.updates.state["comparison"], "up_to_date")
+        self.assertEqual(sum("ls-remote" in call for call in self.calls), 1)
+        self.config.write_text(json.dumps(dict(repository="https://github.com/org/repo.git", branch="release")))
+        await self.updates.refresh()
+        self.assertEqual(self.updates.state["comparison"], "unchecked")
+        self.assertEqual(self.updates.state["latestCommit"], "")
+
+    async def test_storage_transfer_does_not_block_read_only_update_checks(self):
+        settings = HostSettings(self.root)
+        settings.updates = self.updates
+        settings.storage.state["busy"] = True
+        try:
+            settings.dispatch(dict(action="software_update_check"))
+            await self.updates.check_task
+            self.assertEqual(self.updates.state["latestCommit"], "a"*40)
+        finally:
+            await settings.close()
 
     async def test_motion_recipe_and_busy_state_refuse_updates_but_disconnected_idle_can_update(self):
         cases = [dict(busy=True), dict(stopping=True), dict(status=dict(velocityActual=-20)),

@@ -20,7 +20,7 @@ class SoftwareUpdates:
         self.config, self.status = config, status
         self.task = None
         self.check_task = None
-        self.checked_source = None
+        self.source = None
         self.request_error = ""
         self.state = dict(available=False, busy=False, phase="idle", repository="", branch="",
                           installedCommit="", message="", error="", reason="Checking update service…",
@@ -60,7 +60,6 @@ class SoftwareUpdates:
                 raise ValueError(f"Could not find branch '{branch}' on GitHub")
             if source != (self.state["repository"], self.state["branch"]):
                 raise ValueError("The update source changed; check for updates again")
-            self.checked_source = source
             self.state.update(latestCommit=commits[0], checkedAt=datetime.now(timezone.utc).isoformat(), checkError="")
         except (OSError, RuntimeError, ValueError, asyncio.TimeoutError) as exc:
             self.state.update(comparison="error", updateAvailable=None,
@@ -101,8 +100,10 @@ class SoftwareUpdates:
         self.state.update(available=available, busy=active or requesting,
                           repository=values["repository"], branch=values["branch"],
                           reason="" if available else "Install the software update service on the Pi first.")
-        if self.checked_source != (values["repository"], values["branch"]):
-            self.state.update(latestCommit="", checkedAt="", updateAvailable=None,
+        source = (values["repository"], values["branch"])
+        if self.source != source:
+            self.source = source
+            self.state.update(latestCommit="", checkedAt="", updateAvailable=None, checkError="",
                               comparison="checking" if self.state["checking"] else "unchecked")
         self.compare_commits()
         if self.request_error and not active:

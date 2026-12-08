@@ -217,3 +217,16 @@ concurrent with Stop. Platform calls use fixtures; real radio authentication,
 polkit/udev permissions and monitor brightness still need validation on the Pi.
 
 See [Camera setup](camera.md) for the optional Basler USB service and configuration.
+
+## Software update comparison
+
+Instrument → Software update automatically checks the configured GitHub branch
+when opened. Check for updates fetches its current commit ID without downloading
+source. The comparison uses the commit recorded by the last successful GitHub
+installation, with explicit states for Up to date, Update available, an unknown
+installed revision, or a failed check. The latest checked commit and check time
+are shown. Failed checks do not claim that the instrument is current.
+
+Checks are read-only and can run during motion or file transfers. Installation
+retains its existing standstill checks. Periodic local update-service status
+refreshes reuse the comparison and do not poll GitHub.

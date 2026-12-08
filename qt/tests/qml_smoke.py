@@ -37,6 +37,7 @@ class Fixture(QObject):
         super().__init__()
         self.connected = True
         self.actions = []
+        self.remote_commit = "def456"+"0"*34
         recipe = validate_recipe(dict(name="Separation cycle", steps=[
             dict(kind="speed",value=1200,duration=30),dict(kind="wait",duration=5),
             dict(kind="position",value=10000),dict(kind="stop")]), Config())
@@ -49,7 +50,7 @@ class Fixture(QObject):
             configWritable=True,configRevision=0,configSaving=False,configError="",
             hostSettings=dict(busy=False,error="",notice="",
                 firmware=dict(available=True,reason="",phase="idle",active=False,busy=False,serialPaused=False,ports=[],log="",error="",message="Ready to download firmware",repository="https://github.com/conorcurley5/rcom-device.git",branch="main",environment="esp32-s3-devkitc-1",commit="",uploadedCommit=""),
-                updates=dict(available=True,busy=False,phase="idle",repository="https://github.com/conorcurley5/com-interface.git",branch="main",installedCommit="abc123456789",message="Ready to update",error="",reason=""),
+                updates=dict(available=True,busy=False,phase="idle",repository="https://github.com/conorcurley5/com-interface.git",branch="main",installedCommit="abc123456789",message="Ready to update",error="",reason="",checking=False,latestCommit="",comparison="unchecked",checkedAt="",checkError=""),
                 serial=dict(busy=False,reason="",ports=[dict(path="/dev/serial/by-id/usb-ESP32-controller",device="/dev/ttyACM0",description="ESP32 controller",label="ESP32 controller · /dev/ttyACM0",aliases=["/dev/ttyACM0","/dev/serial/by-id/usb-ESP32-controller"])]),
                 network=dict(available=True,reason="",interfaces=["wlan0"],
                 interface="wlan0",enabled=True,address="192.168.1.42/24",connection="RCOM lab",
@@ -85,7 +86,13 @@ class Fixture(QObject):
     def command(self, action, payload):
         fields=json.loads(payload)
         self.actions.append((action,fields))
-        if action=="save_recipe":
+        if action=="software_update_check":
+            updates=self.data["hostSettings"]["updates"]
+            installed=updates["installedCommit"]
+            updates.update(latestCommit=self.remote_commit,checking=False,checkError="",checkedAt="2026-12-08T12:00:00+00:00",
+                comparison="installed_unknown" if not installed else "up_to_date" if installed==self.remote_commit else "update_available")
+            self.changed.emit()
+        elif action=="save_recipe":
             recipe=validate_recipe(fields["recipe"],Config())
             self.data["recipes"].append(recipe)
             self.recipeSaved.emit(recipe)
@@ -687,6 +694,28 @@ def main():
     click("settingsSection_instrument")
     click("settingsItem_software")
     assert control("settingsPageTitle").property("text")=="Software update"
+    QTest.qWait(250)
+    assert backend.actions[-1]==("software_update_check",{})
+    assert control("softwareUpdateComparison").property("text")=="Update available"
+    assert backend.remote_commit[:12] in control("softwareUpdateLatestCommit").property("text")
+    screenshot("software-update-available")
+    updates=backend.data["hostSettings"]["updates"]
+    previous_installed=updates["installedCommit"]
+    updates["installedCommit"]=backend.remote_commit
+    backend.changed.emit()
+    click("softwareUpdateRefreshButton")
+    assert control("softwareUpdateComparison").property("text")=="Up to date"
+    screenshot("software-update-current")
+    updates["installedCommit"]=""
+    backend.changed.emit()
+    click("softwareUpdateRefreshButton")
+    assert control("softwareUpdateComparison").property("text")=="Installed version unknown"
+    updates["installedCommit"]=previous_installed
+    backend.data["status"]["velocityActual"]=100
+    backend.changed.emit()
+    click("softwareUpdateRefreshButton")
+    assert backend.actions[-1]==("software_update_check",{})
+    assert not control("softwareUpdateButton").property("enabled")
     for speed in (-3, 3):
         backend.data["status"]["velocityActual"]=speed
         backend.changed.emit()
@@ -723,7 +752,7 @@ def main():
     backend.changed.emit()
     QTest.qWait(30)
     click("softwareUpdateRefreshButton")
-    assert backend.actions[-1]==("software_update_refresh",{})
+    assert backend.actions[-1]==("software_update_check",{})
     click("settingsItem_firmware")
     assert control("settingsPageTitle").property("text")=="Module firmware"
     before_prepare=len(backend.actions)

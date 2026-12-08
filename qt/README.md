@@ -225,6 +225,16 @@ console services restart. Status and the last successfully installed GitHub
 commit survive restarts. Stop the instrument and close other control clients
 before starting; Stop remains available while the source downloads and builds.
 
+Opening the Software update page checks the configured branch (`main` by default)
+with a lightweight `git ls-remote` request. **Check for updates** repeats the check.
+The page shows the latest checked commit beside the last successfully installed
+GitHub commit, reporting **Up to date**, **Update available**, or **Installed
+version unknown** when no GitHub installation has been recorded. Network failures
+show a separate check error and the last successful check time. Checks can run
+while the instrument is moving; installation still requires standstill. Local
+service-status polling does not repeatedly contact GitHub. Opening the page again
+performs a fresh check.
+
 First commit and push the complete `qt/` directory to the repository. The
 example uses `https://github.com/conorcurley5/com-interface.git`, branch `main`.
 You can select a different trusted repository/branch in `/etc/rcom/update.json`.
@@ -253,7 +263,8 @@ The policy uses systemd's [unit authorization](https://www.freedesktop.org/softw
 Public repositories need no credentials. For a private repository, configure a
 read-only GitHub credential for **root** using Git's credential mechanism on the
 Pi; credentials for your SSH login account are not automatically available to
-this service. Use an HTTPS GitHub URL without an embedded token. Authentication
+this service. The read-only update check runs as `rcom`, so checking a
+private repository also requires a read-only credential available to that account. Use an HTTPS GitHub URL without an embedded token. Authentication
 is noninteractive: missing credentials fail the update rather than prompting
 on the touchscreen. Never commit credentials or put them in the JSON file.
 
