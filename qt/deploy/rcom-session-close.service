@@ -1,0 +1,16 @@
+[Unit]
+Description=Close the RCOM boot session at instrument shutdown
+After=local-fs.target
+Before=rcom-control.service shutdown.target
+
+[Service]
+Type=oneshot
+User=rcom
+Group=rcom
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/opt/rcom/.venv/bin/python -m rcom.sessions --end-boot /var/lib/rcom/sessions
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

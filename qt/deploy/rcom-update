@@ -249,6 +249,15 @@ def deploy(source, destination, socket_path, config, progress=lambda message: No
             run(console_python, "-I", "-c", "import rcom.gui")
             if CAMERA in services:
                 run(console_python, "-I", "-c", "import rcom.camera_daemon")
+            if (prepared / "deploy/rcom-session-close.service").is_file():
+                run("install", "-d", "/etc/systemd/journald.conf.d", "/etc/systemd/system/rcom-control.service.d")
+                run("install", "-m", "0644", prepared / "deploy/rcom-session-close.service", "/etc/systemd/system/rcom-session-close.service")
+                run("install", "-m", "0644", prepared / "deploy/rcom-journald.conf", "/etc/systemd/journald.conf.d/rcom.conf")
+                run("install", "-m", "0644", prepared / "deploy/rcom-sessions.conf", "/etc/systemd/system/rcom-control.service.d/sessions.conf")
+                run("systemctl", "daemon-reload")
+                run("systemctl", "restart", "systemd-journald.service")
+                run("journalctl", "--flush")
+                run("systemctl", "enable", "--now", "rcom-session-close.service")
             run("systemctl", "reset-failed", *services)
             progress("Restarting RCOM and checking services…")
             run("systemctl", "start", *services)

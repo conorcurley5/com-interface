@@ -201,8 +201,13 @@ class SerialDevice:
             future = asyncio.get_running_loop().create_future()
             self.pending[ident] = future
             try:
+                if cmd not in ("get_status", "sdo_read"):
+                    LOG.info("Drive request id=%s cmd=%s parameters=%s", ident, cmd, params)
                 self.write({"id": ident, "cmd": cmd, **params})
-                return await asyncio.wait_for(future, timeout)
+                result = await asyncio.wait_for(future, timeout)
+                if cmd not in ("get_status", "sdo_read"):
+                    LOG.info("Drive result id=%s cmd=%s response=%s", ident, cmd, result)
+                return result
             except asyncio.TimeoutError as exc:
                 self.close_link(f"{cmd} timed out; command outcome is unknown")
                 raise DeviceError(f"{cmd} timed out; motion will not be retried") from exc

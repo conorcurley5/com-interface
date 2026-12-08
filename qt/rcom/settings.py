@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from .config import save_json
 from .notifications import NotificationSettings
+from .sessions import Sessions
 from .storage import StorageSettings
 from .serial_ports import SerialPorts
 from .software_update import SoftwareUpdates
@@ -237,7 +238,7 @@ class DisplaySettings:
 
 
 class HostSettings:
-    actions = {"settings_refresh", "serial_refresh", "network_scan", "network_connect", "network_disconnect", "network_radio", "display_save", "notifications_save"} | StorageSettings.actions | SoftwareUpdates.actions | FirmwareUpdates.actions
+    actions = {"settings_refresh", "serial_refresh", "network_scan", "network_connect", "network_disconnect", "network_radio", "display_save", "notifications_save"} | StorageSettings.actions | SoftwareUpdates.actions | FirmwareUpdates.actions | Sessions.actions
 
     def __init__(self, data, controller=None):
         self.network = NetworkSettings()
@@ -251,9 +252,10 @@ class HostSettings:
         self.error = ""
         self.notice = ""
         self.task = None
+        self.sessions = None
 
     def snapshot(self):
-        return dict(network=self.network.state, display=self.display.state,
+        return dict(sessions=self.sessions.snapshot() if self.sessions else dict(available=False,error="Session logging is not initialized"),network=self.network.state, display=self.display.state,
                     notifications=self.notifications.state,
                     serial=self.serial.state,
                     storage=self.storage.state,
@@ -299,6 +301,10 @@ class HostSettings:
             await asyncio.sleep(15)
 
     def dispatch(self, message):
+        if message.get("action") in Sessions.actions:
+            if not self.sessions:
+                raise ValueError("Session logging is unavailable")
+            return self.sessions.dispatch(message)
         if message.get("action") == "notifications_save":
             self.notifications.save(message.get("notifications"))
             return dict(accepted=True)
@@ -351,3 +357,5 @@ class HostSettings:
         if self.task and not self.task.done():
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
+        if self.sessions:
+            await self.sessions.close()

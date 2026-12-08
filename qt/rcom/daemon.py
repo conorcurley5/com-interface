@@ -15,6 +15,7 @@ from .protocol import SerialDevice
 from .recipes import RecipeStore
 from .simulator import SimulatedDevice
 from .settings import HostSettings
+from .sessions import Sessions
 
 LOG = logging.getLogger(__name__)
 
@@ -44,11 +45,18 @@ class Server:
                 if not line:
                     break
                 ident = None
+                action = ""
+                sessions = self.settings.sessions if self.settings else None
                 try:
                     message = json.loads(line)
                     if not isinstance(message, dict):
                         raise ValueError("Console request must be an object")
                     ident = message.get("id")
+                    if not isinstance(message.get("action"),str):
+                        raise ValueError("An action is required")
+                    action = message["action"]
+                    if sessions and action not in Sessions.actions:
+                        sessions.add("update" if "update" in action or action.startswith("firmware") else "control", "info", "command", "Request: "+str(action), message)
                     if self.settings and message.get("action") in self.settings.actions:
                         result = self.settings.dispatch(message)
                     else:
@@ -60,6 +68,8 @@ class Server:
                     reply = dict(type="result", id=ident, ok=True, **result)
                 except (ValueError, TypeError, KeyError, OSError, RuntimeError) as exc:
                     reply = dict(type="result", id=ident, ok=False, error=str(exc))
+                if sessions and action not in Sessions.actions:
+                    sessions.add("update" if "update" in action or action.startswith("firmware") else "control", "info" if reply["ok"] else "error", "result", "Result: "+str(action),reply)
                 await self.send(writer, reply)
         except (ConnectionError, asyncio.TimeoutError, ValueError, OSError):
             pass
@@ -107,6 +117,11 @@ async def serve(args):
         raise RuntimeError(f"A control service already owns {socket}")
     tasks = []
     try:
+        try:
+            settings.sessions=Sessions(data/("simulation-sessions" if args.simulate else "sessions"),controller)
+            settings.sessions.settings=settings
+        except Exception as exc:
+            LOG.error("Session logging could not start: %s",exc)
         if socket.exists():
             if not socket.is_socket():
                 raise RuntimeError(f"Refusing to replace a non-socket file: {socket}")
@@ -122,8 +137,10 @@ async def serve(args):
                  asyncio.create_task(server.broadcast()), asyncio.create_task(settings.run()),
                  asyncio.create_task(settings.updates.run()),
                  asyncio.create_task(settings.serial.run())]
+        if settings.sessions:
+            tasks.extend((asyncio.create_task(settings.sessions.sample()),asyncio.create_task(settings.sessions.journal())))
         # An unexpected worker failure must restart the whole service under systemd.
-        for task in tasks:
+        for task in tasks[:6]:
             task.add_done_callback(lambda task: shutdown.set())
         LOG.info("RCOM service listening at %s (%s)", socket, "SIMULATION" if args.simulate else config.port)
         async with listener:
@@ -136,10 +153,10 @@ async def serve(args):
         if any(failures):
             raise RuntimeError(f"Service worker failed: {failures}")
     finally:
-        await settings.close()
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        await settings.close()
         if socket.is_socket():
             socket.unlink()
         lock.close()

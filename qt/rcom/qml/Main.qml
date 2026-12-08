@@ -34,6 +34,7 @@ ApplicationWindow {
     readonly property var motionUnits: ({velocity:"RPM",position:"10⁻³ rev",acceleration:"RPM/s"})
     property var run: data.run || ({state:"idle",step:0,total:0,elapsed:0})
     property int page: 0
+    onPageChanged: if(notificationsReady) interaction("Navigate",{page:page})
     property real speedValue: 500
     property real positionValue: 0
     property bool available: backend.serviceConnected && Boolean(data.online)
@@ -102,7 +103,7 @@ ApplicationWindow {
     property var storageSettings: ({})
     property var serialSettings: ({ports:[],busy:false,reason:"Checking serial ports…"})
     property var cameraState: cameraBackend.stateData
-    function cameraSend(action, fields) { cameraBackend.command(action, JSON.stringify(fields || {})) }
+    function cameraSend(action, fields) { interaction("Camera command: "+action,fields || {}); cameraBackend.command(action, JSON.stringify(fields || {})) }
     property bool dimmed: false
     signal closeDialogs()
     function syncHostSettings() {
@@ -119,14 +120,17 @@ ApplicationWindow {
     onAttentionTextChanged: { if(notificationsReady) Qt.callLater(syncNotificationSources) }
 
     function send(action, params) { backend.command(action, JSON.stringify(params || {})) }
-    function number(title, value, low, high, whole, callback) { numberPad.edit(title,value,low,high,whole,callback) }
+    function interaction(event,details,level) {if(backend.serviceConnected && (hostSettings.sessions || {}).available) backend.command("session_event",JSON.stringify({event:event,details:details || {},level:level || "info"}))}
+    function number(title, value, low, high, whole, callback) { interaction("Number entry opened",{field:title}); numberPad.edit(title,value,low,high,whole,callback) }
     function textEntry(title, value, maximum, secret, callback, allowEmpty) {
+        interaction("Text entry opened",{field:title,secret:Boolean(secret)})
         textKeyboard.heading=title; textKeyboard.placeholder=secret ? "Enter password" : "Enter a value"
         textKeyboard.value=value; textKeyboard.maximumLength=maximum; textKeyboard.passwordMode=secret
         textKeyboard.trimValue=false; textKeyboard.allowEmpty=Boolean(secret || allowEmpty); textKeyboard.applyValue=callback
         textKeyboard.caps=false; textKeyboard.symbols=false; textKeyboard.open()
     }
     function confirm(title, text, action, callback) {
+        interaction("Confirmation opened",{title:title,action:action})
         confirmTitle=title; confirmText=text; confirmAction=action; confirmCallback=callback; confirmation.open()
     }
     function format(value, digits) { return value === undefined || !available ? "—" : Number(value).toLocaleString(Qt.locale("en_IE"), "f", digits || 0) }
@@ -138,6 +142,7 @@ ApplicationWindow {
         var now=Date.now()
         var severity=level || (error ? "error" : "info")
         if(notifications.some(function(item){return item.message===text && item.level===severity && now-item.createdAt<2000})) return
+        interaction("Notification",{message:text},severity)
         var entry={time:when || Qt.formatTime(new Date(),"HH:mm:ss"),message:text,level:severity,createdAt:now}
         var items=notifications.slice(); items.unshift(entry); notifications=items.slice(0,40)
         if(!notificationCenter.visible) {
@@ -159,7 +164,7 @@ ApplicationWindow {
     function openNotifications() { notificationCenter.open() }
     function syncNotificationSources() {
         if(!notificationsReady) return
-        var sources={attention:attentionText,config:data.configError || "",host:hostSettings.error || "",storage:storageSettings.error || "",hostNotice:hostSettings.notice || "",storageNotice:storageSettings.notice || ""}
+        var sources={attention:attentionText,config:data.configError || "",host:hostSettings.error || "",storage:storageSettings.error || "",sessionLog:(hostSettings.sessions || {}).loggingError || "",hostNotice:hostSettings.notice || "",storageNotice:storageSettings.notice || ""}
         Object.keys(sources).forEach(function(key){
             var message=sources[key]
             if(message && message!==notificationSources[key]) {
@@ -298,7 +303,7 @@ ApplicationWindow {
     NotificationCenter { id: notificationCenter; control: app; sidebarWidth: navigation.width }
     NumberPad { id: numberPad }
     NameKeyboard { id: textKeyboard; objectName: "settingsKeyboard" }
-    TapHandler { onPressedChanged: { if(pressed) app.wakeDisplay() } }
+    TapHandler { onPressedChanged: { if(pressed) {app.wakeDisplay(); if(!textKeyboard.visible && !numberPad.visible) app.interaction("Touch interaction",{page:app.page})} } }
     Timer {
         id: idleTimer
         interval: Math.max(1, app.hostSettings.display.idleDimSeconds || 0)*1000

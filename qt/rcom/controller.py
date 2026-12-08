@@ -33,6 +33,7 @@ class Controller:
         self.recipe_storage_busy = False
         self.maintenance = ""
         self.device = None
+        self.audit_sink = None
         self.online = False
         self.status = {}
         self.last_status = 0.0
@@ -54,6 +55,13 @@ class Controller:
         message = str(message)[:1000]
         self.events.appendleft(dict(time=time.strftime("%H:%M:%S"), level=level, message=message))
         LOG.log({"info": logging.INFO, "warning": logging.WARNING, "error": logging.ERROR}.get(level, logging.INFO), message)
+
+    def audit(self, kind, message, data):
+        if self.audit_sink:
+            try:
+                self.audit_sink("control", "info", kind, message, data)
+            except Exception:
+                LOG.warning("Session audit event could not be queued", exc_info=True)
 
     def on_link(self, online, message):
         changed = self.online != online
@@ -389,6 +397,7 @@ class Controller:
                         started=time.monotonic(), completedSteps=0, stepProgress=0, progress=0,
                         phase="preparing", recording={}, motionTimings={})
         self.event("info", f"Recipe started: {recipe['name']}")
+        self.audit("recipe", "Recipe definition and effective settings", dict(recipe=recipe,config=asdict(self.config),runId=self.run["runId"]))
         session = RecipeImaging() if "imaging" in recipe else None
         if session:
             session.metadata_source = self.recording_sample
@@ -457,6 +466,7 @@ class Controller:
     async def _run_recipe_steps(self, recipe):
         for index, step in enumerate(recipe["steps"]):
             self.run["step"] = index + 1
+            self.audit("step", "Recipe step started", dict(runId=self.run.get("runId"),step=index+1,total=len(recipe["steps"]),parameters=step))
             self.run.update(stepProgress=0, completedSteps=index, phase="moving", stepStarted=time.monotonic(),
                             stepStartPosition=self.status.get("positionActual"))
             kind = step["kind"]

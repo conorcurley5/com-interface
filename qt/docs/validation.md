@@ -1,5 +1,27 @@
 # Validation — 27 November 2026
 
+## Boot sessions and USB export (2026-12-08)
+
+- All 243 unit tests pass. Focused session/export tests also pass with database
+  ResourceWarnings treated as errors after the final retention and manifest edits.
+- Boot identity survives control/console restarts. Tests cover new boots marking
+  unfinished sessions interrupted, clean-shutdown finalization, journal cursor
+  deduplication, 1 Hz telemetry, redacted requests and subsequent messages,
+  module/level/search filters, event and history pagination, expiry and archive cap.
+- Journal reader fixtures verify untailed backfill, unit/coredump/kernel matches,
+  original boot identity and Python service severity. Deployment fixtures verify
+  persistent journal policy, read permissions and shutdown-hook installation;
+  actual systemd services were not changed during tests.
+- USB fixtures create and verify real ZIP archives containing the session summary
+  and complete retained event stream regardless of viewer filters. Tests cover
+  changed UUIDs, read-only/unmounted drives and removal during writing, including
+  partial-file cleanup. Logging and export workers remain outside the motion loop.
+- QML smoke interactions/render checks pass at 1280×800 and 1024×600: Sessions
+  Current/History/Health, module/severity filters, selected boot and USB export
+  target, fixed history pane width and stable USB selection after refresh.
+- Physical Pi journal access, shutdown/power-loss recovery and removable-media
+  permissions still need commissioning. See [Sessions](sessions.md).
+
 ## Video telemetry, joined panels and run ETA (2026-12-08)
 
 - All 223 unit tests pass. Live MP4 tests verify the primary-blue strip is

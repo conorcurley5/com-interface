@@ -62,6 +62,9 @@ class Fixture(QObject):
             run=dict(state="idle",name="",step=0,total=0,elapsed=0),recipes=[recipe],
             configWritable=True,configRevision=0,configSaving=False,configError="",
             hostSettings=dict(busy=False,error="",notice="",notifications=dict(NOTIFICATION_DEFAULTS),
+                sessions=dict(available=True,busy=False,error="",journalStatus="Capturing service and kernel journal entries",currentId="boot-current",selectedId="boot-current",modules=["control","camera","console","update","kernel","system"],usedBytes=123456,
+                    current=dict(id="boot-current",startedAt="2026-12-08T09:00:00Z",lastSeenAt="2026-12-08T13:00:00Z",state="active"),
+                    history=[dict(id="boot-old",startedAt="2026-12-07T09:00:00Z",lastSeenAt="2026-12-07T16:00:00Z",endedAt="2026-12-07T16:00:00Z",state="completed")],entries=[],hasMore=False,olderBefore=0),
                 firmware=dict(available=True,reason="",phase="idle",active=False,busy=False,serialPaused=False,ports=[],log="",error="",message="Ready to download firmware",repository="https://github.com/conorcurley5/rcom-device.git",branch="main",environment="esp32-s3-devkitc-1",commit="",uploadedCommit=""),
                 updates=dict(available=True,busy=False,phase="idle",repository="https://github.com/conorcurley5/com-interface.git",branch="main",installedCommit="abc123456789",message="Ready to update",error="",reason="",checking=False,latestCommit="",comparison="unchecked",checkedAt="",checkError=""),
                 serial=dict(busy=False,reason="",ports=[dict(path="/dev/serial/by-id/usb-ESP32-controller",device="/dev/ttyACM0",description="ESP32 controller",label="ESP32 controller · /dev/ttyACM0",aliases=["/dev/ttyACM0","/dev/serial/by-id/usb-ESP32-controller"])]),
@@ -103,8 +106,14 @@ class Fixture(QObject):
     @Slot(str,str)
     def command(self, action, payload):
         fields=json.loads(payload)
+        if action=="session_event":
+            return
         self.actions.append((action,fields))
-        if action=="software_update_check":
+        if action=="sessions_query":
+            sessions=self.data["hostSettings"]["sessions"]
+            sessions.update(selectedId=fields.get("sessionId") or "boot-current",entries=[dict(id=10,time="2026-12-08T12:00:00Z",module=fields.get("module") if fields.get("module")!="all" else "control",level=fields.get("level") if fields.get("level")!="all" else "info",kind="journal",message="Service log fixture",details='{"test":true}')])
+            self.changed.emit()
+        elif action=="software_update_check":
             updates=self.data["hostSettings"]["updates"]
             installed=updates["installedCommit"]
             updates.update(latestCommit=self.remote_commit,checking=False,checkError="",checkedAt="2026-12-08T12:00:00+00:00",
@@ -1026,14 +1035,33 @@ def main():
     assert backend.actions[-1][0]=="stop"
     assert not window.property("dimmed")
     click("nav3")
-    click("settingsSection_activity")
+    click("settingsSection_sessions")
+    assert control("settingsPageTitle").property("text")=="Current"
+    assert control("sessionEntries").property("count")==1
+    click("sessionModuleFilter")
+    click("sessionModuleFilterOption2")
+    assert backend.actions[-1][1]["module"]=="camera"
+    click("sessionLevelFilter")
+    click("sessionLevelFilterOption3")
+    assert backend.actions[-1][1]["level"]=="error"
+    screenshot("settings-sessions-current")
+    click("sessionExportButton")
+    assert backend.actions[-1]==("sessions_export",dict(sessionId="boot-current",device="/dev/sda1",uuid="test-usb"))
+    click("settingsItem_history")
+    assert control("sessionHistoryList").property("count")==1
+    assert control("sessionHistoryPane").width()==190
+    assert control("sessionUsbChoice").property("currentText")=="Lab USB"
+    assert backend.actions[-1][1]["sessionId"]=="boot-old"
+    click("sessionExportButton")
+    assert backend.actions[-1][1]["sessionId"]=="boot-old"
+    screenshot("settings-sessions-history")
+    click("settingsItem_health")
     assert control("activityHealthPanel").property("visible")
     assert not control("activityEventsPanel").property("visible")
     click("readFaultMemoryButton")
     assert backend.actions[-1][0]=="read_errors"
-    click("settingsItem_events")
-    assert control("activityEventsPanel").property("visible")
-    screenshot("settings-activity")
+    assert control("settingsPageTitle").property("text")=="Health"
+    screenshot("settings-sessions-health")
     click("nav2")
     assert window.property("page")==2
     assert not control("stopButton").property("visible")
@@ -1155,10 +1183,13 @@ def main():
         click("settingsItem_"+category)
         screenshot("settings-compact-"+category)
     assert control("displayResolution").property("visible")
-    click("settingsSection_activity")
-    for category in ("health","events"):
+    click("settingsSection_sessions")
+    for category in ("current","history","health"):
         click("settingsItem_"+category)
         screenshot("settings-compact-"+category)
+        if category!="health":
+            assert control("sessionUsbChoice").property("currentIndex")>=0
+            assert control("sessionUsbChoice").property("currentText")
     click("nav2")
     screenshot("storage-compact")
     nav_settings=control("nav3")

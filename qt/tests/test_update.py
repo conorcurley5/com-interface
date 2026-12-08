@@ -165,6 +165,16 @@ class DeploymentTests(unittest.TestCase):
         checks = [args for args in self.commands if args[-1] == "from pypylon import pylon; import numpy"]
         self.assertEqual(len(checks), 1)
 
+    def test_session_journal_policy_permissions_and_shutdown_hook_are_installed(self):
+        deploy=self.source/"deploy"
+        deploy.mkdir()
+        for name in ("rcom-session-close.service","rcom-journald.conf","rcom-sessions.conf"):
+            (deploy/name).write_text((SCRIPT.parent/name).read_text())
+        self.deploy()
+        self.assertIn(("systemctl","enable","--now","rcom-session-close.service"),self.commands)
+        self.assertIn(("journalctl","--flush"),self.commands)
+        self.assertIn(("systemctl","restart","systemd-journald.service"),self.commands)
+
     def test_missing_camera_dependency_fails_before_services_stop(self):
         self.camera_installed = True
         self.states[updater.CAMERA] = "active"

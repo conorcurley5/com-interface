@@ -8,7 +8,7 @@ StartLimitBurst=10
 Type=simple
 User=rcom
 Group=rcom
-SupplementaryGroups=dialout
+SupplementaryGroups=dialout systemd-journal
 WorkingDirectory=/opt/rcom
 Environment=PYTHONUNBUFFERED=1
 Environment=RCOM_CONFIG=/etc/rcom/config.json

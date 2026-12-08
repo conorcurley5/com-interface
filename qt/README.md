@@ -46,8 +46,10 @@ The service binds a local Unix socket (0600, same OS account). Default socket is
 override it. Recipes default to `~/.local/share/rcom/recipes` and are validated and
 atomically saved with fsync (up to 100 recipes, 100 steps each).
 `--data` / `RCOM_DATA` overrides the data directory.
-Activity is bounded to the current service session; service output goes to the
-system journal on the Pi. Do not expose the local control socket over a network.
+Boot sessions persist 1 Hz telemetry, interactions and service/kernel logs for up
+to 14 days within a combined 2 GiB budget. Settings → Sessions provides Current,
+History and Health, module/severity/search filters, and verified USB ZIP export.
+See [Sessions](docs/sessions.md). Do not expose the local control socket over a network.
 
 ## Raspberry Pi OS Lite, 64-bit
 
@@ -320,10 +322,11 @@ for the one-time SDK/USB/service installation and simulator commands. Existing
 installations continue working without the SDK.
 
 The **Settings** page has a secondary sidebar with expandable **Instrument**,
-**Network**, **Display** and **Activity** sections. Child categories open their
-controls on the right. Instrument provides Connection, Motion, Position and
-Homing; Network provides Wi-Fi and Connection status; Display provides Brightness,
-Idle dimming and Screen; Activity provides Drive health and Event log. Instrument
+**Drive**, **Network**, **Display**, **Sessions** and **Camera** sections. Child categories open their
+controls on the right. Instrument provides Connection, Notifications and software/
+module updates; Drive provides Velocity, Position and Homing. Network provides
+Wi-Fi and Connection status; Display provides Brightness,
+Idle dimming and Screen; Sessions provides Current, History and Health. Instrument
 edits remain in one draft while switching categories.
 
 **Storage** has its own main tab, with local recipes/videos/images/diagnostics,

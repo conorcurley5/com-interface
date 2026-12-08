@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .camera import CameraWorker, camera_socket
 from .config import default_data
+from .sessions import clean
 
 
 async def serve(args):
@@ -77,6 +78,8 @@ async def serve(args):
                     else:
                         if message.get("action") == "start_recording":
                             recording_owner = message.get("token")
+                        if message.get("action") != "recording_metadata":
+                            logging.getLogger("rcom.camera").info("Camera request: %s",clean(message))
                         payload = await asyncio.shield(asyncio.wrap_future(worker.submit(message)))
                     result = dict(type="result", id=ident, ok=True, **payload)
                 except (ValueError, OSError, RuntimeError) as exc:

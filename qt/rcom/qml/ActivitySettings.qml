@@ -16,7 +16,7 @@ Item {
                     ScrollBar.vertical: ScrollBar { }
                     ColumnLayout {
                         id: systemDetails; width: parent.width; spacing: 14
-                        Text { text: "DRIVE HEALTH"; color: Theme.muted; font.pixelSize: 13; font.letterSpacing: 1.4 }
+                        Text { text: "HEALTH"; color: Theme.muted; font.pixelSize: 13; font.letterSpacing: 1.4 }
                         Repeater {
                             model: [
                                 {label:"Controller",value:control.available ? "Online" : "Offline"},

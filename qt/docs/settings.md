@@ -9,7 +9,7 @@ sections and child categories. The selected category's controls appear on the ri
 | Drive | Velocity, Position, Homing |
 | Network | Wi-Fi, Connection status |
 | Display | Brightness, Idle dimming, Screen |
-| Activity | Drive health, Event log |
+| Sessions | Current, History, Health |
 | Camera | Connection, Frontend, Basic, Profiles, Advanced |
 
 Motion values use the commissioned Festo factor-group units throughout Control,
@@ -20,7 +20,7 @@ applied by the frontend.
 
 Main navigation uses sliders, route, hard-drive and settings icons; the
 notifications control uses a bell. Section icons are computer (Instrument), engine
-(Drive), Wi-Fi (Network), monitor (Display), heart (Activity) and camera (Camera).
+(Drive), Wi-Fi (Network), monitor (Display), heart (Sessions) and camera (Camera).
 
 New notifications briefly appear as toasts, then remain in notification history.
 Toasts dismiss automatically after **3 seconds** by default. A countdown bar shows
@@ -247,3 +247,12 @@ are shown. Failed checks do not claim that the instrument is current.
 Checks are read-only and can run during motion or file transfers. Installation
 retains its existing standstill checks. Periodic local update-service status
 refreshes reuse the comparison and do not poll GitHub.
+
+## Sessions
+
+Current and historical boot sessions include 1 Hz telemetry, application events and
+service/kernel logs. Filter by module and severity, search messages, inspect details
+and export the full retained session as a verified ZIP directly to a mounted USB
+drive. Health retains the existing drive diagnostics. A combined 2 GiB budget is
+split between a 1.5 GiB session archive and a 512 MiB persistent journal, with
+14-day retention. See [Sessions](sessions.md) for capture, export and installation.
