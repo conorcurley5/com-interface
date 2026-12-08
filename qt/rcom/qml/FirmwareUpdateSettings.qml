@@ -8,7 +8,7 @@ Panel {
     required property var control
     readonly property var firmware: control.hostSettings.firmware || ({})
     readonly property bool choosing: firmware.phase==="bootloader" || firmware.phase==="flash_failed"
-    readonly property bool moving: Boolean(control.data.busy) || Boolean(control.data.stopping) || Boolean(control.status.busy) || Boolean(control.status.moving) || Math.abs(control.status.velocityActual || 0)>1 || control.run.state==="running"
+    readonly property bool moving: Boolean(control.data.busy) || Boolean(control.data.stopping) || Boolean(control.status.busy) || control.reportedMoving || control.run.state==="running"
     property string selectedId: ""
     // Keep an explicit selection by USB identity; never default to the first port.
     onFirmwareChanged: { if(!(firmware.ports || []).some(function(p){return p.id===root.selectedId})) selectedId="" }
@@ -29,7 +29,7 @@ Panel {
             Text { visible: Boolean(root.firmware.error); text: root.firmware.error || ""; color: Theme.danger; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
             ActionButton {
                 objectName: "firmwarePrepareButton"; text: "Download & build firmware"; primary: true; visible: !root.firmware.active
-                enabled: backend.serviceConnected && Boolean(root.firmware.available) && !root.firmware.busy && !root.moving && !Boolean((root.control.hostSettings.updates || {}).busy) && !root.control.storageSettings.busy
+                enabled: backend.serviceConnected && Boolean(root.firmware.available) && !root.firmware.busy && !root.moving && !root.control.standstillPending && !Boolean((root.control.hostSettings.updates || {}).busy) && !root.control.storageSettings.busy
                 onClicked: root.control.confirm("Prepare module firmware update?", "Confirm the instrument is physically stopped. Instrument control will be locked during the update. Once the module enters bootloader mode, software Stop is unavailable; physical emergency stopping remains independent.", "Instrument stopped — continue", function(){root.control.send("firmware_prepare",{physicalStopped:true})})
             }
             ColumnLayout {

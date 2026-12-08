@@ -42,6 +42,7 @@ class Fixture(QObject):
             dict(kind="position",value=10000),dict(kind="stop")]), Config())
         self.data = dict(online=True, ready=True, busy=False, simulated=True, canVerified=True,
             recoveryRequired=False,error="",config=asdict(Config()),
+            standstill=dict(tolerance=5,settleMs=1000,known=True,withinTolerance=True,settled=True),
             status=dict(enabled=True,homed=True,fault=False,statusword=0x427,modeDisplay=3,
                         velocityActual=0,positionActual=10000),
             run=dict(state="idle",name="",step=0,total=0,elapsed=0),recipes=[recipe],
@@ -510,6 +511,8 @@ def main():
     screenshot("settings-serial-port")
     click("settingsItem_motion")
     assert control("settingsPageTitle").property("text")=="Motion"
+    assert control("configField_standstill_tolerance").property("value")=="5"
+    assert control("configField_standstill_settle_ms").property("value")=="1000"
     click("configField_max_speed")
     assert not control("overlayStopButton").property("visible")
     click("numberKey1")
@@ -578,6 +581,21 @@ def main():
     screenshot("settings-camera-preview")
     click("settingsItem_software")
     assert control("settingsPageTitle").property("text")=="Software update"
+    for speed in (-3, 3):
+        backend.data["status"]["velocityActual"]=speed
+        backend.changed.emit()
+        QTest.qWait(30)
+        assert control("softwareUpdateButton").property("enabled")
+        assert not control("softwareUpdateMotionHint").property("visible")
+    backend.data["standstill"]["settled"]=False
+    backend.changed.emit()
+    QTest.qWait(30)
+    assert not control("softwareUpdateButton").property("enabled")
+    assert "Waiting for speed" in control("softwareUpdateMotionHint").property("text")
+    backend.data["standstill"]["settled"]=True
+    backend.data["status"]["velocityActual"]=0
+    backend.changed.emit()
+    QTest.qWait(30)
     before_update=len(backend.actions)
     click("softwareUpdateButton")
     assert len(backend.actions)==before_update, "Update must wait for confirmation"

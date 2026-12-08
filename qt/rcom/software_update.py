@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import json
-import math
 import sys
 from pathlib import Path
+from .standstill import require_update_idle
 
 
 class SoftwareUpdates:
@@ -59,14 +59,7 @@ class SoftwareUpdates:
     def require_idle(self):
         if self.controller is None:
             raise ValueError("Instrument state is unavailable")
-        snapshot = self.controller.snapshot()
-        status = snapshot["status"]
-        velocity = status.get("velocityActual")
-        moving = type(velocity) in (int, float) and math.isfinite(velocity) and abs(velocity) > 1
-        if (snapshot["busy"] or snapshot["stopping"] or status.get("busy") or status.get("moving")
-                or snapshot["run"]["state"] not in {"idle", "completed", "cancelled", "interrupted", "faulted"}
-                or moving):
-            raise ValueError("Stop the instrument and recipe before updating")
+        require_update_idle(self.controller.snapshot())
 
     def dispatch(self, message):
         if self.state["busy"] or self.task and not self.task.done():

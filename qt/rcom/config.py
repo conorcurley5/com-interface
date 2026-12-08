@@ -15,6 +15,8 @@ class Config:
     acceleration: int = 1000
     deceleration: int = 1000
     quick_stop_deceleration: int = 2000
+    standstill_tolerance: int = 5
+    standstill_settle_ms: int = 1000
     min_position: int = -100000
     max_position: int = 100000
     position_velocity: int = 1000
@@ -37,6 +39,10 @@ class Config:
                 raise ValueError(f"{name} must be an integer")
         if not 1 <= self.max_speed <= 32768:
             raise ValueError("max_speed must be 1–32768 (firmware limit)")
+        if not 0 <= self.standstill_tolerance <= 100:
+            raise ValueError("standstill_tolerance must be 0–100 drive units")
+        if not 100 <= self.standstill_settle_ms <= 10000:
+            raise ValueError("standstill_settle_ms must be 100–10000 milliseconds")
         if not -(2**31) <= self.min_position < self.max_position < 2**31:
             raise ValueError("Position limits must be ordered signed 32-bit values")
         for name in ("baud", "acceleration", "deceleration", "quick_stop_deceleration",

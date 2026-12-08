@@ -30,6 +30,39 @@ the service history. Screen shows display/interface dimensions.
 **Storage** is its own main navigation tab, alongside Control, Recipes and Settings.
 See [Storage setup](storage.md) for USB mounting permissions.
 
+## Standstill detection
+
+**Instrument → Motion** includes **Standstill tolerance (drive units)** and
+**Standstill settling time (ms)**, defaulting to ±5 units and 1000 ms. With the
+drive configured in rpm, this accepts stationary speed noise such as −3…+3 rpm.
+Choose values appropriate to the instrument; a speed inside this band is treated
+as reported standstill, not proof of physical zero speed.
+
+Fresh speed samples must remain continuously in the band for the settling time.
+An excursion, explicit motion flag, telemetry gap over two seconds, link loss,
+or a change to these settings resets the measurement. Raw displayed/logged speed
+is retained. Active operations, stopping and recipes still block updates.
+Missing/disconnected telemetry retains the existing update path and is not
+reported as measured standstill.
+
+The same backend result is used by controlled-stop verification, configuration
+saves and application/module updates. The software update page shows a settling
+message until that result is ready. Save changes with **Save instrument**;
+existing configuration files automatically receive these defaults.
+
+When deploying this change for the first time, an older installed updater may
+still reject ±3 rpm. After syncing the updated `qt/` source to `~/rcom/`, install
+the new updater before running it:
+
+```sh
+sudo install -m 0755 ~/rcom/deploy/rcom-update /opt/rcom/deploy/rcom-update
+sudo rcom-update
+```
+
+The new updater can observe the settling period itself when the old daemon does
+not yet publish a standstill result. Subsequent application updates use the
+daemon's result and saved instrument settings.
+
 ## One-time Pi setup
 
 Copy/reinstall the updated application as usual. NetworkManager controls require

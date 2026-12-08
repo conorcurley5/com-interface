@@ -8,6 +8,7 @@ from dataclasses import asdict
 
 from .config import Config, save_json
 from .protocol import DeviceError
+from .standstill import Standstill
 from .recipes import RecipeStore, number, validate_recipe
 
 LOG = logging.getLogger(__name__)
@@ -18,6 +19,7 @@ class Controller:
 
     def __init__(self, config: Config, store: RecipeStore, config_path=None):
         self.config, self.store = config, store
+        self.standstill = Standstill(config)
         self.config_path = config_path
         self.velocity_settings_applied = False
         self.position_settings_applied = False
@@ -60,6 +62,7 @@ class Controller:
             self.recovery_required = True
             self.operation = asyncio.create_task(self._connection_stop())
         if not online:
+            self.standstill.reset()
             self.velocity_settings_applied = self.position_settings_applied = False
             self.status = {}
             self.history.clear()
@@ -88,13 +91,14 @@ class Controller:
     def on_status(self, status):
         if not isinstance(status, dict):
             raise DeviceError("Invalid controller telemetry")
-        for key in ("enabled", "homed", "fault", "busy"):
+        for key in ("enabled", "homed", "fault", "busy", "moving"):
             if key in status and type(status[key]) is not bool:
                 raise DeviceError(f"Invalid telemetry field: {key}")
         for key in ("statusword", "velocityActual", "positionActual", "modeDisplay"):
             if key in status and (type(status[key]) not in (int, float) or not -2**31 <= status[key] < 2**31):
                 raise DeviceError(f"Invalid telemetry field: {key}")
         self.status = dict(status)
+        self.standstill.observe(status.get("velocityActual"), status.get("moving", False))
         now = time.monotonic()
         self.last_status = now
         if now - self._last_history >= 0.5:
@@ -134,6 +138,7 @@ class Controller:
             run["elapsed"] = round(time.monotonic() - run["started"], 1)
         return dict(type="snapshot", online=self.online, simulated=bool(self.device and self.device.simulated),
             maintenance=self.maintenance,
+            standstill=self.standstill.snapshot(),
             ready=bool(self.ready()), busy=self.busy, stopping=self.stopping,
             recoveryRequired=self.recovery_required, linkMessage=self.link_message,
             canVerified=self.online and time.monotonic() - self.can_verified < 3,
@@ -198,16 +203,11 @@ class Controller:
     async def wait_stopped(self):
         # Read actual speed; a stop acknowledgment is not proof of zero motion.
         deadline = time.monotonic() + 15
-        settled = 0
         while time.monotonic() < deadline:
             await self.fresh_status()
-            speed = await self.read_velocity()
-            if type(speed) in (int, float) and abs(speed) <= 1 and not self.status.get("busy"):
-                settled += 1
-                if settled >= 3:
-                    return
-            else:
-                settled = 0
+            await self.read_velocity()
+            if self.standstill.snapshot()["settled"] and not self.status.get("busy"):
+                return
             await asyncio.sleep(0.1)
         raise DeviceError("Zero speed could not be verified")
 
@@ -218,6 +218,7 @@ class Controller:
         if type(value) is not int or not -2**31 <= value < 2**31:
             raise DeviceError("Invalid actual velocity response")
         self.status["velocityActual"] = value
+        self.standstill.observe(value, self.status.get("moving", False))
         return value
 
     async def speed(self, value, *, acceleration=None, deceleration=None):
@@ -411,11 +412,13 @@ class Controller:
                 try:
                     if self.online:
                         await self.fresh_status()
-                        if self.status.get("busy") or abs(await self.read_velocity()) > 1:
+                        await self.read_velocity()
+                        if self.status.get("busy") or not self.standstill.snapshot()["settled"]:
                             raise DeviceError("Stop motion before changing instrument settings")
                     save_json(self.config_path, asdict(candidate))
                     serial_changed = (candidate.port, candidate.baud) != (self.config.port, self.config.baud)
                     self.config = self.store.config = candidate
+                    self.standstill.configure(candidate)
                     self.velocity_settings_applied = self.position_settings_applied = False
                     self.recovery_required = True
                     self.config_revision += 1

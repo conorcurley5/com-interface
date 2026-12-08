@@ -86,10 +86,10 @@ Item {
                         ActionButton { objectName: "cameraViewButton"; text: "Camera"; primary: root.showCamera; Layout.minimumWidth: implicitWidth; implicitHeight: 42; onClicked: root.showCamera=true }
                         ActionButton { objectName: "cameraReduceButton"; text: "Reduce"; visible: root.cameraExpanded; implicitWidth: 85; implicitHeight: 42; onClicked: root.cameraExpanded=false }
                         Item { Layout.fillWidth: true }
-                        StatusDot { text: control.status.fault ? "Fault" : control.available ? (Math.abs(control.status.velocityActual||0)>1 ? "Moving" : "Stationary") : "Offline"; active: control.available && !control.status.fault }
+                        StatusDot { text: control.status.fault ? "Fault" : control.available ? (control.reportedMoving ? "Moving" : control.standstillPending ? "Settling" : "Stationary") : "Offline"; active: control.available && !control.status.fault }
                     }
                     CameraView { control: root.control; visible: root.showCamera; Layout.fillWidth: true; Layout.fillHeight: true; onEnlarge: root.cameraExpanded=true }
-                    Spindle { visible: !root.showCamera; Layout.alignment: Qt.AlignHCenter; Layout.fillHeight: true; Layout.preferredWidth: height; Layout.minimumHeight: 90; Layout.preferredHeight: 180; Layout.maximumHeight: 210; running: control.available && Math.abs(control.status.velocityActual||0)>1; speed: control.status.velocityActual || 0 }
+                    Spindle { visible: !root.showCamera; Layout.alignment: Qt.AlignHCenter; Layout.fillHeight: true; Layout.preferredWidth: height; Layout.minimumHeight: 90; Layout.preferredHeight: 180; Layout.maximumHeight: 210; running: control.available && control.reportedMoving; speed: control.status.velocityActual || 0 }
                     RowLayout {
                         visible: !root.cameraExpanded
                         Layout.fillWidth: true

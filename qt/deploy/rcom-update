@@ -93,8 +93,14 @@ def require_idle(snapshot):
     velocity = status.get("velocityActual")
     # Disconnected/uncommissioned instruments must still be updatable. Only a
     # finite, numeric velocity is evidence of reported motion.
-    if type(velocity) in (int, float) and math.isfinite(velocity) and abs(velocity) > 1:
-        raise UpdateError(f"Instrument reports motion ({velocity}); stop it before updating")
+    tolerance = snapshot.get("config", {}).get("standstill_tolerance", 5)
+    if type(tolerance) is not int or not 0 <= tolerance <= 100:
+        raise UpdateError("Invalid standstill tolerance in control snapshot")
+    if type(velocity) in (int, float) and math.isfinite(velocity):
+        if abs(velocity) > tolerance:
+            raise UpdateError(f"Instrument reports motion ({velocity}); stop it before updating")
+        if "standstill" in snapshot and snapshot["standstill"].get("settled") is not True:
+            raise UpdateError("Wait for speed to settle within the standstill tolerance before updating")
 
 
 def check_instrument(socket_path):
@@ -102,7 +108,28 @@ def check_instrument(socket_path):
     if any(state not in {"active", "inactive", "failed"} for state in states.values()):
         raise UpdateError(f"Services are changing state; retry once stable: {states}")
     if states[CONTROL] == "active":
-        require_idle(read_snapshot(socket_path))
+        snapshot = read_snapshot(socket_path)
+        require_idle(snapshot)
+        # Bootstrap from an older daemon that has no continuous standstill
+        # result. Observe multiple snapshots across the same configured window.
+        velocity = snapshot["status"].get("velocityActual")
+        if "standstill" not in snapshot and type(velocity) in (int, float) and math.isfinite(velocity):
+            settle_ms = snapshot.get("config", {}).get("standstill_settle_ms", 1000)
+            if type(settle_ms) is not int or not 100 <= settle_ms <= 10000:
+                raise UpdateError("Invalid standstill settling time in control snapshot")
+            deadline = time.monotonic() + settle_ms / 1000
+            previous_sample = time.monotonic()
+            while time.monotonic() < deadline:
+                time.sleep(min(0.2, max(0, deadline - time.monotonic())))
+                snapshot = read_snapshot(socket_path)
+                now = time.monotonic()
+                if now - previous_sample > 2:
+                    raise UpdateError("Velocity telemetry became stale while checking standstill; retry once stable")
+                previous_sample = now
+                require_idle(snapshot)
+                velocity = snapshot["status"].get("velocityActual")
+                if type(velocity) not in (int, float) or not math.isfinite(velocity):
+                    raise UpdateError("Velocity telemetry was lost while checking standstill; retry once stable")
     elif socket_path.exists():
         raise UpdateError(f"{socket_path} exists while control is stopped; check for a manual process")
     else:

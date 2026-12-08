@@ -5,6 +5,8 @@
   "acceleration": 1000,
   "deceleration": 1000,
   "quick_stop_deceleration": 2000,
+  "standstill_tolerance": 5,
+  "standstill_settle_ms": 1000,
   "min_position": -100000,
   "max_position": 100000,
   "position_velocity": 1000,

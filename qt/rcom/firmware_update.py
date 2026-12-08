@@ -14,6 +14,7 @@ import time
 
 from .config import save_json
 from .serial_ports import enumerate_ports
+from .standstill import require_update_idle
 
 
 PIO = Path("/opt/rcom/.venv-pio/bin/pio")
@@ -106,9 +107,7 @@ class FirmwareUpdates:
         self.state.update(values)
 
     def require_idle(self):
-        c = self.controller
-        if c.busy or c.status.get("busy") or c.status.get("moving") or abs(c.status.get("velocityActual") or 0) > 1 or c.run["state"] not in {"idle", "completed", "cancelled", "interrupted", "faulted"}:
-            raise ValueError("Stop the instrument and recipe before updating firmware")
+        require_update_idle(self.controller.snapshot())
 
     async def command(self, *args, timeout=180):
         """Stream bounded output; terminate the entire compiler/uploader group on interruption."""

@@ -50,10 +50,14 @@ class InstrumentSettingsTests(unittest.IsolatedAsyncioTestCase):
         c = self.controller
         await c.configure_velocity()
         self.assertTrue(c.velocity_settings_applied)
-        candidate = await self.save(max_speed=1800, acceleration=2222)
+        candidate = await self.save(max_speed=1800, acceleration=2222,
+                                    standstill_tolerance=7, standstill_settle_ms=500)
         self.assertEqual(c.config, candidate)
         self.assertEqual(c.store.config, candidate)
         self.assertEqual(Config.load(None, self.root / "instrument.json"), candidate)
+        self.assertEqual(c.standstill.snapshot()["tolerance"], 7)
+        self.assertEqual(c.standstill.snapshot()["settleMs"], 500)
+        self.assertFalse(c.standstill.snapshot()["settled"])
         self.assertTrue(c.recovery_required)
         self.assertFalse(c.velocity_settings_applied)
         self.assertEqual(c.config_revision, 1)

@@ -17,6 +17,9 @@ ApplicationWindow {
     font.pixelSize: 16
     property var data: backend.stateData
     property var status: data.status || ({})
+    readonly property real standstillTolerance: config.standstill_tolerance===undefined ? 5 : config.standstill_tolerance
+    readonly property bool reportedMoving: Boolean(status.moving) || Math.abs(status.velocityActual || 0)>standstillTolerance
+    readonly property bool standstillPending: Number.isFinite(status.velocityActual) && data.standstill!==undefined && !Boolean(data.standstill.settled)
     property var config: data.config || ({max_speed:1500,min_position:-100000,max_position:100000})
     property var run: data.run || ({state:"idle",step:0,total:0,elapsed:0})
     property int page: 0
@@ -254,7 +257,7 @@ ApplicationWindow {
     Timer {
         id: idleTimer
         interval: Math.max(1, app.hostSettings.display.idleDimSeconds || 0)*1000
-        readonly property bool eligible: !app.cameraFullscreen && (app.hostSettings.display.idleDimSeconds || 0)>0 && !app.data.busy && app.run.state!=="running" && Math.abs(app.status.velocityActual || 0)<=1 && !app.editorOpen && !textKeyboard.visible && !numberPad.visible && !confirmation.visible && !notificationCenter.visible
+        readonly property bool eligible: !app.cameraFullscreen && (app.hostSettings.display.idleDimSeconds || 0)>0 && !app.data.busy && app.run.state!=="running" && !app.reportedMoving && !app.standstillPending && !Boolean((app.hostSettings.firmware || {}).active) && !app.editorOpen && !textKeyboard.visible && !numberPad.visible && !confirmation.visible && !notificationCenter.visible
         running: eligible
         onTriggered: app.dimmed=true
     }
@@ -262,7 +265,7 @@ ApplicationWindow {
         target: backend
         function onChanged() {
             app.syncHostSettings(); Qt.callLater(app.syncNotificationSources)
-            if(app.data.busy || app.run.state==="running" || Math.abs(app.status.velocityActual || 0)>1 || !(app.hostSettings.display.idleDimSeconds || 0)) app.dimmed=false
+            if(app.data.busy || app.run.state==="running" || app.reportedMoving || app.standstillPending || Boolean((app.hostSettings.firmware || {}).active) || !(app.hostSettings.display.idleDimSeconds || 0)) app.dimmed=false
         }
     }
     Rectangle {

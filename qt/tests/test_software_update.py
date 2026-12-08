@@ -83,6 +83,19 @@ class SoftwareUpdateTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.updates.state["busy"])
         self.assertEqual(self.updates.state["error"], "Access denied")
 
+    async def test_settled_noise_can_update_but_unsettled_or_above_tolerance_cannot(self):
+        self.snapshot.update(config=dict(standstill_tolerance=5), standstill=dict(settled=False))
+        self.snapshot["status"] = dict(velocityActual=3)
+        with self.assertRaisesRegex(ValueError, "settle"):
+            self.updates.require_idle()
+        self.snapshot["standstill"]["settled"] = True
+        for speed in (-3, 3, 5):
+            self.snapshot["status"]["velocityActual"] = speed
+            self.updates.require_idle()
+        self.snapshot["status"]["velocityActual"] = 6
+        with self.assertRaisesRegex(ValueError, "Stop"):
+            self.updates.require_idle()
+
     async def test_aborted_updater_does_not_leave_ui_busy_forever(self):
         self.status.write_text(json.dumps(dict(phase="running", message="Installing")))
         self.properties = "LoadState=loaded\nActiveState=failed\nResult=timeout\nJob=0\n"

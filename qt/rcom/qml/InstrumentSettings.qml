@@ -15,8 +15,9 @@ Panel {
         if(saving || control.data.configSaving) return "Saving instrument settings…"
         if(!control.data.configWritable) return "Instrument settings storage is unavailable."
         if(control.data.stopping) return "Waiting for the motor to stop and zero speed to be verified."
-        if(control.available && Math.abs(control.status.velocityActual || 0)>1)
+        if(control.available && control.reportedMoving)
             return "Stop the motor before saving instrument settings. Actual speed: "+control.status.velocityActual+"."
+        if(control.available && control.standstillPending) return "Waiting for the reported speed to settle within the standstill tolerance."
         if(control.data.busy || control.status.busy) return "Wait for the current instrument operation to finish before saving."
         return ""
     }
@@ -41,6 +42,8 @@ Panel {
         {key:"acceleration",label:"Acceleration",group:"Motion",low:1,high:2147483647},
         {key:"deceleration",label:"Deceleration",group:"Motion",low:1,high:2147483647},
         {key:"quick_stop_deceleration",label:"Quick stop deceleration",group:"Motion",low:1,high:2147483647},
+        {key:"standstill_tolerance",label:"Standstill tolerance (drive units)",group:"Motion",low:0,high:100},
+        {key:"standstill_settle_ms",label:"Standstill settling time (ms)",group:"Motion",low:100,high:10000},
         {key:"min_position",label:"Minimum position",group:"Position",low:-2147483648,high:2147483647},
         {key:"max_position",label:"Maximum position",group:"Position",low:-2147483648,high:2147483647},
         {key:"position_velocity",label:"Positioning speed",group:"Position",low:1,high:32768},

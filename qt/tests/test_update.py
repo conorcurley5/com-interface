@@ -22,12 +22,35 @@ loader.exec_module(updater)
 
 def idle():
     return dict(type="snapshot", online=True, canVerified=True, busy=False, stopping=False,
-                status=dict(velocityActual=0, busy=False), run=dict(state="idle"))
+                status=dict(velocityActual=0, busy=False), run=dict(state="idle"),
+                standstill=dict(settled=True))
 
 
 class IdleTests(unittest.TestCase):
     def test_accepts_stopped_instrument_without_requiring_homing(self):
         updater.require_idle(idle())
+
+    def test_tolerates_noise_but_requires_settling_and_respects_configured_threshold(self):
+        for speed in (-5, -3, 0, 3, 5):
+            updater.require_idle(dict(idle(), status=dict(velocityActual=speed)))
+        with self.assertRaises(updater.UpdateError):
+            updater.require_idle(dict(idle(), status=dict(velocityActual=3), standstill=dict(settled=False)))
+        with self.assertRaises(updater.UpdateError):
+            updater.require_idle(dict(idle(), status=dict(velocityActual=3), config=dict(standstill_tolerance=2)))
+
+    def test_older_daemon_is_sampled_across_the_settling_window_before_bootstrap(self):
+        legacy = idle()
+        del legacy["standstill"]
+        legacy["status"]["velocityActual"] = 3
+        clock = [0.0]
+        def advance(seconds): clock[0] += seconds
+        with patch.object(updater, "service_state", return_value="active"), \
+                patch.object(updater, "read_snapshot", return_value=legacy) as read, \
+                patch.object(updater.time, "monotonic", side_effect=lambda: clock[0]), \
+                patch.object(updater.time, "sleep", side_effect=advance):
+            updater.check_instrument(Path("/fixture.sock"))
+        self.assertGreaterEqual(clock[0], 1)
+        self.assertGreater(read.call_count, 1)
 
     def test_refuses_reported_motion_or_active_operation(self):
         cases = [dict(busy=True), dict(stopping=True), dict(maintenance="firmware"), dict(run=dict(state="running")),

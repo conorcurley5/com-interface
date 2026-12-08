@@ -7,7 +7,7 @@ Panel {
     id: root
     required property var control
     readonly property var update: control.hostSettings.updates || ({})
-    readonly property bool moving: Boolean(control.data.busy) || Boolean(control.data.stopping) || Boolean(control.status.busy) || Boolean(control.status.moving) || Math.abs(control.status.velocityActual || 0)>1 || ["running","cancelling"].indexOf(control.run.state)>=0
+    readonly property bool moving: Boolean(control.data.busy) || Boolean(control.data.stopping) || Boolean(control.status.busy) || control.reportedMoving || ["running","cancelling"].indexOf(control.run.state)>=0
     Flickable {
         anchors.fill: parent; anchors.margins: 22; contentHeight: body.implicitHeight; clip: true
         ScrollBar.vertical: ScrollBar { }
@@ -25,12 +25,12 @@ Panel {
                 Text { text: root.update.message || "Ready to update"; color: Theme.text; font.pixelSize: 16; wrapMode: Text.WordWrap; Layout.fillWidth: true }
             }
             Text { visible: Boolean(root.update.error); text: root.update.error || ""; color: Theme.danger; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-            Text { visible: root.moving; text: "Stop the instrument and recipe before updating."; color: Theme.amber; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+            Text { objectName: "softwareUpdateMotionHint"; visible: root.moving || root.control.standstillPending; text: root.moving ? "Stop the instrument and recipe before updating." : "Waiting for speed to stay within ±" + root.control.standstillTolerance + " drive units for " + ((root.control.config.standstill_settle_ms || 1000)/1000) + " s."; color: Theme.amber; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true }
             RowLayout {
                 Layout.fillWidth: true; spacing: 12
                 ActionButton {
                     objectName: "softwareUpdateButton"; text: root.update.busy ? "Updating…" : "Update from GitHub"; primary: true
-                    enabled: backend.serviceConnected && Boolean(root.update.available) && !root.update.busy && !root.moving && !Boolean(control.storageSettings.busy) && !Boolean((control.hostSettings.firmware || {}).active)
+                    enabled: backend.serviceConnected && Boolean(root.update.available) && !root.update.busy && !root.moving && !control.standstillPending && !Boolean(control.storageSettings.busy) && !Boolean((control.hostSettings.firmware || {}).active)
                     onClicked: control.confirm("Install latest RCOM update?", "The instrument must be stopped. RCOM will download the latest source from " + root.update.branch + " and restart. Instrument settings, recipes and camera profiles are preserved.", "Install update", function(){ control.send("software_update") })
                 }
                 ActionButton { objectName: "softwareUpdateRefreshButton"; text: "Refresh status"; enabled: backend.serviceConnected && !root.update.busy; onClicked: control.send("software_update_refresh") }
