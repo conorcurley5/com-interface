@@ -63,6 +63,7 @@ ApplicationWindow {
     property string confirmAction: "Continue"
     property var confirmCallback
     property bool editorOpen: false
+    property bool mediaPreviewOpen: false
     property var hostSettings: ({network:{},display:{}})
     property var networkSettings: ({})
     property var displaySettings: ({})
@@ -249,7 +250,7 @@ ApplicationWindow {
     Timer {
         id: idleTimer
         interval: Math.max(1, app.hostSettings.display.idleDimSeconds || 0)*1000
-        readonly property bool eligible: (app.hostSettings.display.idleDimSeconds || 0)>0 && !app.data.busy && app.run.state!=="running" && !app.reportedMoving && !app.standstillPending && !Boolean((app.hostSettings.firmware || {}).active) && !app.editorOpen && !textKeyboard.visible && !numberPad.visible && !confirmation.visible && !notificationCenter.visible
+        readonly property bool eligible: (app.hostSettings.display.idleDimSeconds || 0)>0 && !app.data.busy && app.run.state!=="running" && !app.reportedMoving && !app.standstillPending && !Boolean((app.hostSettings.firmware || {}).active) && !app.editorOpen && !app.mediaPreviewOpen && !textKeyboard.visible && !numberPad.visible && !confirmation.visible && !notificationCenter.visible
         running: eligible
         onTriggered: app.dimmed=true
     }

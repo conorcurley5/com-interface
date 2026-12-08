@@ -307,6 +307,10 @@ edits remain in one draft while switching categories.
 
 **Storage** has its own main tab, with local recipes/videos/images/diagnostics,
 USB volumes, folder creation, verified copy/move transfers and diagnostic export.
+Select one image or video in either pane and tap **Preview** for a full-screen
+viewer. Images support zoom/pan; videos have silent playback, pause, replay and
+seeking. TIFF and video decoding use the same FFmpeg installation as recipe
+recording, with no additional Qt Multimedia dependency.
 See [Storage setup](docs/storage.md) for the one-time USB permissions.
 
 See [Settings setup](docs/settings.md) for the one-time Pi permission installation,
@@ -324,6 +328,7 @@ optional HDMI brightness support, and how settings are stored and applied.
 | `rcom/gui.py` | Reconnecting Qt local-socket bridge; no hardware ownership |
 | `rcom/settings.py` | Asynchronous Wi-Fi, brightness and persisted display settings |
 | `rcom/storage.py` | Local instrument files, USB mounting and verified file transfers |
+| `rcom/media_gui.py` | Asynchronous image/video previews and FFmpeg playback |
 | `rcom/camera.py` | Camera ownership, vendor adapter, simulator, feature validation and profiles |
 | `rcom/camera_daemon.py` | Independent camera service and bounded binary preview stream |
 | `rcom/camera_gui.py` | Qt camera bridge and QML image provider |

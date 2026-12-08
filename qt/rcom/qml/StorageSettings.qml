@@ -17,11 +17,18 @@ Item {
     property string usbPath: usb.path || ""
     property bool working: Boolean(storage.busy) || !backend.serviceConnected
     property var progress: storage.progress || ({done:0,total:0,count:0,files:0})
-    onLocalPathChanged: localSelection=[]
-    onUsbPathChanged: usbSelection=[]
+    property bool ready: false
+    Component.onCompleted: ready=true
+    onVisibleChanged: {if(ready && !visible) mediaViewer.close()}
+    onLocalPathChanged: {localSelection=[];if(ready && mediaViewer.sourceSide==="local") mediaViewer.close()}
+    onUsbPathChanged: {usbSelection=[];if(ready && mediaViewer.sourceSide==="usb") mediaViewer.close()}
     onStorageChanged: {
         localSelection=localSelection.filter(function(name){return (root.local.entries || []).some(function(e){return e.name===name})})
         usbSelection=usbSelection.filter(function(name){return (root.usb.entries || []).some(function(e){return e.name===name})})
+        if(ready && mediaViewer.visible) {
+            var entries=mediaViewer.sourceSide==="local" ? root.local.entries : root.usb.entries
+            if(!(entries || []).some(function(entry){return entry.previewUrl===mediaViewer.sourceUrl})) mediaViewer.close()
+        }
     }
     function browse(side,path,category,device) {
         var params={side:side,path:path}
@@ -40,6 +47,10 @@ Item {
     function up(side) {
         var parts=(side==="local" ? local.relative : usb.relative).split("/"); parts.pop()
         browse(side,parts.join("/"))
+    }
+    function preview(side) {
+        var browser=side==="local" ? localBrowser : usbBrowser
+        if(browser.previewEntry) mediaViewer.open(browser.previewEntry,side)
     }
     function folder(side) {
         control.textEntry("New folder name","",100,false,function(value){control.send("storage_mkdir",{side:side,name:value})})
@@ -104,8 +115,10 @@ Item {
                 onFolderRequested: root.folder("local")
                 onCopyRequested: root.transfer("local","copy")
                 onMoveRequested: root.transfer("local","move")
+                onPreviewRequested: root.preview("local")
             }
             StorageBrowser {
+                id: usbBrowser
                 Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredWidth: 1
                 heading: "USB"+(root.volume ? " · "+root.volume.label : ""); location: root.usbPath; relative: root.usb.relative || ""
                 entries: root.usb.entries || []; selected: root.usbSelection; working: root.working
@@ -118,16 +131,18 @@ Item {
                 onFolderRequested: root.folder("usb")
                 onCopyRequested: root.transfer("usb","copy")
                 onMoveRequested: root.transfer("usb","move")
+                onPreviewRequested: root.preview("usb")
             }
         }
         RowLayout {
             Layout.fillWidth: true
             Text {
                 Layout.fillWidth: true; font.pixelSize: 12; wrapMode: Text.WordWrap
-                text: root.storage.error || root.usb.error || (root.storage.busy && root.progress.count ? root.progress.files+"/"+root.progress.count+" files · "+localBrowser.size(root.progress.done)+" / "+localBrowser.size(root.progress.total)+" · "+(root.progress.name || "") : root.storage.notice || (root.volume && root.volume.reason) || root.storage.reason || (root.local.truncated || root.usb.truncated ? "Showing the first 500 entries in each folder." : "Tap files to select; tap folders to open. Unmount the USB volume before unplugging."))
+                text: root.storage.error || root.usb.error || (root.storage.busy && root.progress.count ? root.progress.files+"/"+root.progress.count+" files · "+localBrowser.size(root.progress.done)+" / "+localBrowser.size(root.progress.total)+" · "+(root.progress.name || "") : root.storage.notice || (root.volume && root.volume.reason) || root.storage.reason || (root.local.truncated || root.usb.truncated ? "Showing the first 500 entries in each folder." : "Tap files to select; tap folders to open. Select one image or video to preview. Unmount USB before unplugging."))
                 color: root.storage.error || root.usb.error ? Theme.danger : Theme.muted
             }
             ActionButton { objectName: "storageCancelButton"; visible: Boolean(root.storage.busy) && root.progress.count>0; text: "Cancel transfer"; implicitHeight: 40; font.pixelSize: 14; onClicked: control.send("storage_cancel") }
         }
     }
+    MediaPreview { id: mediaViewer; control: root.control }
 }

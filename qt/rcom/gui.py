@@ -15,6 +15,7 @@ from PySide6.QtQuickControls2 import QQuickStyle
 from .config import default_socket
 from .camera import camera_socket
 from .camera_gui import CameraBridge, CameraImages
+from .media_gui import MediaPreview
 
 
 class Bridge(QObject):
@@ -159,9 +160,14 @@ def main():
     bridge = Bridge(args.socket)
     camera_images = CameraImages()
     camera_bridge = CameraBridge(args.camera_socket, camera_images)
+    media_images = CameraImages()
+    media_preview = MediaPreview(media_images)
     engine.addImageProvider("camera", camera_images)
+    engine.addImageProvider("storageMedia", media_images)
     engine.rootContext().setContextProperty("cameraBackend", camera_bridge)
     engine.rootContext().setContextProperty("backend", bridge)
+    engine.rootContext().setContextProperty("storageMediaBackend", media_preview)
+    app.aboutToQuit.connect(media_preview.shutdown)
     engine.rootContext().setContextProperty("fullScreen", args.fullscreen)
     engine.load(QUrl.fromLocalFile(str(Path(__file__).parent / "qml/Main.qml")))
     if not engine.rootObjects():

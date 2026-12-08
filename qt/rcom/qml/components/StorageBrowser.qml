@@ -16,11 +16,13 @@ Panel {
     property string destination: "USB"
     property string side: "local"
     property string emptyMessage: location ? "This folder is empty" : "Select and mount a USB volume"
+    readonly property var previewEntry: selected.length===1 ? entries.filter(function(entry){return !entry.directory && entry.name===root.selected[0] && Boolean(entry.previewKind) && Boolean(entry.previewUrl)})[0] || null : null
     signal entryRequested(string name, bool folder)
     signal upRequested()
     signal folderRequested()
     signal copyRequested()
     signal moveRequested()
+    signal previewRequested()
     function size(bytes) {
         if(bytes>=1073741824) return (bytes/1073741824).toFixed(1)+" GB"
         if(bytes>=1048576) return (bytes/1048576).toFixed(1)+" MB"
@@ -63,6 +65,7 @@ Panel {
         }
         RowLayout {
             Layout.fillWidth: true; spacing: 8
+            ActionButton { objectName: "storagePreview_"+root.side; text: "Preview"; font.pixelSize: 14; implicitWidth: 100; implicitHeight: 46; padding: 8; enabled: root.previewEntry!==null && !root.working; onClicked: root.previewRequested() }
             ActionButton { objectName: "storageCopy_"+root.side; text: "Copy to "+root.destination+(root.selected.length ? " ("+root.selected.length+")" : ""); font.pixelSize: 14; Layout.fillWidth: true; implicitWidth: 140; implicitHeight: 46; padding: 8; primary: true; enabled: root.canTransfer && root.selected.length>0 && !root.working; onClicked: root.copyRequested() }
             ActionButton { objectName: "storageMove_"+root.side; text: "Move to "+root.destination; font.pixelSize: 14; Layout.fillWidth: true; implicitWidth: 130; implicitHeight: 46; padding: 8; enabled: root.canMove && root.selected.length>0 && !root.working; onClicked: root.moveRequested() }
         }

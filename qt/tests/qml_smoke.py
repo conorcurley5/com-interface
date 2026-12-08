@@ -7,6 +7,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
+import tempfile
 import sys
 import time
 from dataclasses import asdict
@@ -26,6 +29,7 @@ from rcom.config import Config
 from rcom.recipes import validate_recipe
 from rcom.camera import SimulatedCamera, basic_features
 from rcom.camera_gui import CameraBridge, CameraImages
+from rcom.media_gui import MediaPreview
 
 
 class Fixture(QObject):
@@ -38,6 +42,14 @@ class Fixture(QObject):
         self.connected = True
         self.actions = []
         self.remote_commit = "def456"+"0"*34
+        self.media_files = tempfile.TemporaryDirectory(prefix="rcom-media-fixture-")
+        self.preview_png = Path(self.media_files.name)/"capture.png"
+        sample = QImage(800,600,QImage.Format_RGB888)
+        sample.fill(0xff5458fb)
+        assert sample.save(str(self.preview_png))
+        self.preview_mp4 = Path(self.media_files.name)/"recording.mp4"
+        if shutil.which("ffmpeg") and shutil.which("ffprobe"):
+            subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","testsrc=size=320x240:rate=10","-t","2","-c:v","libx264","-pix_fmt","yuv420p","-threads","1",str(self.preview_mp4)],check=True)
         recipe = validate_recipe(dict(name="Separation cycle", steps=[
             dict(kind="speed",value=1200,duration=30),dict(kind="wait",duration=5),
             dict(kind="position",value=10000),dict(kind="stop")]), Config())
@@ -61,10 +73,15 @@ class Fixture(QObject):
                     capacity=dict(total=64000000000,free=42000000000),progress=dict(done=0,total=0,files=0,count=0,name=""),
                     volumes=[dict(device="/dev/sda1",uuid="test-usb",label="Lab USB",filesystem="exfat",mounted=True,mount="/media/rcom/Lab USB",readonly=False,reason="")],
                     local=dict(path="/var/lib/rcom/recipes",relative="",truncated=False,entries=[dict(name="recipe.json",directory=False,size=780)]),
-                    usb=dict(path="/media/rcom/Lab USB",relative="",truncated=False,writable=True,entries=[dict(name="imported.png",directory=False,size=2400000)]))),
+                    usb=dict(path="/media/rcom/Lab USB",relative="",truncated=False,writable=True,entries=[self.media_entry("imported.png")]))),
             history=[0]*20+[i*30 for i in range(40)]+[1200]*30+[1200-i*40 for i in range(30)],
             events=[dict(time="10:42:00",level="info",message="Connection recovered; zero velocity verified"),
                     dict(time="10:41:50",level="info",message="Simulator connected")])
+
+    def media_entry(self, name):
+        video=name.endswith(".mp4")
+        return dict(name=name,directory=False,size=2400000,previewKind="video" if video else "image",
+                    previewUrl=(self.preview_mp4 if video else self.preview_png).as_uri())
 
     @Property("QVariantMap", notify=changed)
     def stateData(self):
@@ -112,13 +129,13 @@ class Fixture(QObject):
             if fields["side"]=="local":
                 storage["category"]=fields.get("category",storage["category"])
                 storage["local"].update(relative=fields["path"],path="/var/lib/rcom/"+storage["category"]+("/"+fields["path"] if fields["path"] else ""),
-                    entries=[dict(name="capture.png",directory=False,size=4800000)] if fields["path"] else [dict(name="Run 1",directory=True,size=0),dict(name="capture.png",directory=False,size=4800000)])
+                    entries=[self.media_entry("recording.mp4" if storage["category"]=="videos" else "capture.png")] if fields["path"] else [dict(name="Run 1",directory=True,size=0),self.media_entry("recording.mp4" if storage["category"]=="videos" else "capture.png")])
             self.changed.emit()
         elif action in ("storage_mount","storage_unmount"):
             storage=self.data["hostSettings"]["storage"]
             storage["volumes"][0]["mounted"]=action=="storage_mount"
             storage["usb"]["path"]="/media/rcom/Lab USB" if action=="storage_mount" else ""
-            storage["usb"]["entries"]=[dict(name="imported.png",directory=False,size=2400000)] if action=="storage_mount" else []
+            storage["usb"]["entries"]=[self.media_entry("imported.png")] if action=="storage_mount" else []
             self.changed.emit()
 
 
@@ -243,11 +260,15 @@ def main():
     backend=Fixture()
     camera=CameraFixture()
     images=DelayedCameraImages()
+    media_images=CameraImages()
+    media=MediaPreview(media_images)
     # A 4:3 source on a wider display exposes letterboxing/cropping errors.
     frame=QImage(640,480,QImage.Format_RGB888)
     frame.fill(Qt.red)
     images.set_image(frame)
     engine.addImageProvider("camera",images)
+    engine.addImageProvider("storageMedia",media_images)
+    engine.rootContext().setContextProperty("storageMediaBackend",media)
     engine.rootContext().setContextProperty("cameraBackend",camera)
     engine.rootContext().setContextProperty("backend",backend)
     engine.rootContext().setContextProperty("fullScreen",False)
@@ -865,6 +886,23 @@ def main():
     click("storageUp_local")
     assert backend.actions[-1]==("storage_browse",dict(side="local",path=""))
     click("storageEntry_local_1")
+    click("storagePreview_local")
+    preview_view=control("storageMediaPreview")
+    assert preview_view.property("visible")
+    assert preview_view.width()==window.width() and preview_view.height()==window.height()
+    for _ in range(100):
+        if control("storagePreviewImage").property("paintedWidth")>0:
+            break
+        QTest.qWait(20)
+    assert control("storagePreviewImage").property("paintedWidth")>0
+    assert not media.state["error"]
+    click("storagePreviewZoomIn")
+    assert preview_view.property("zoom")>1
+    screenshot("storage-image-preview")
+    click("storagePreviewFit")
+    assert preview_view.property("zoom")==1
+    click("storagePreviewClose")
+    assert not window.property("mediaPreviewOpen")
     click("storageCopy_local")
     assert backend.actions[-1]==("storage_transfer",dict(direction="export",mode="copy",names=["capture.png"],context=dict(category="images",local="",usb="",device="/dev/sda1",uuid="test-usb")))
     click("storageEntry_usb_0")
@@ -899,6 +937,48 @@ def main():
     usb.update(saved_usb)
     backend.changed.emit()
     QTest.qWait(100)
+    if backend.preview_mp4.exists():
+        click("storageCategory_videos")
+        click("storageEntry_local_1")
+        click("storagePreview_local")
+        for _ in range(200):
+            if media.state["frameSource"] or media.state["error"]:
+                break
+            QTest.qWait(20)
+        assert media.state["frameSource"] and not media.state["error"], media.state
+        assert not media.state["playing"]
+        click("storagePreviewPlayPause")
+        assert media.state["playing"]
+        for _ in range(100):
+            if media.state["position"]>0.1:
+                break
+            QTest.qWait(20)
+        click("storagePreviewPlayPause")
+        assert not media.state["playing"]
+        slider=control("storagePreviewSeek")
+        QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,slider.mapToScene(QPointF(slider.width()*0.6,slider.height()/2)).toPoint())
+        QTest.qWait(100)
+        assert media.state["position"]>0.7, media.state
+        screenshot("storage-video-preview")
+        window.resize(1024,600)
+        screenshot("storage-video-preview-compact")
+        assert control("storagePreviewClose").mapToScene(QPointF(control("storagePreviewClose").width(),0)).x()<=window.width()
+        click("storagePreviewClose")
+        assert media.process is None
+    window.resize(1024,600)
+    click("storageEntry_usb_0")
+    click("storagePreview_usb")
+    assert preview_view.property("visible")
+    screenshot("storage-image-preview-compact")
+    usb.update(path="",entries=[],error="USB volume removed")
+    backend.changed.emit()
+    QTest.qWait(100)
+    assert not preview_view.property("visible")
+    assert not window.property("mediaPreviewOpen")
+    usb.clear()
+    usb.update(saved_usb)
+    backend.changed.emit()
+    QTest.qWait(30)
     window.resize(1024,600)
     click("nav3")
     click("settingsSection_instrument")
@@ -983,7 +1063,9 @@ def main():
     click("closeNotificationsButton")
     assert not warnings, f"QML warnings: {warnings}"
     print("QML smoke passed: motion, recipes, Instrument/Network/Display/Storage controls, folder navigation, USB mount/unmount, copy/move, diagnostics, stop while dimmed, offline gating, 1280×800 and 1024×600 renders")
+    media.shutdown()
     del engine
+    backend.media_files.cleanup()
     return 0
 
 

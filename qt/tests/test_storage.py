@@ -13,7 +13,7 @@ from rcom.controller import Controller
 from rcom.daemon import Server
 from rcom.recipes import RecipeStore
 from rcom.settings import HostSettings
-from rcom.storage import CHUNK, StorageSettings, directory, usb_volumes
+from rcom.storage import CHUNK, StorageSettings, directory, entries, usb_volumes
 
 
 def disk(name, tran="usb", mount=None):
@@ -101,6 +101,34 @@ class StorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.storage.roots["recipes"],self.controller.store.directory)
         self.assertTrue(all(self.storage.roots[name].is_dir() for name in ("videos","images","diagnostics")))
         self.assertEqual(self.storage.state["root"],str(self.data.resolve()))
+
+    async def test_preview_urls_include_only_regular_supported_media_and_escape_names(self):
+        await self.category("images")
+        root = self.storage.roots["images"]
+        for name in ("frame #1.TIFF", "recording.mp4", "notes.json", ".partial.mp4"):
+            (root/name).write_bytes(b"fixture")
+        (root/"folder.jpg").mkdir()
+        (root/"link.png").symlink_to(root/"notes.json")
+        files = {item["name"]: item for item in entries(root)[0]}
+        self.assertEqual(files["frame #1.TIFF"]["previewKind"], "image")
+        self.assertEqual(files["frame #1.TIFF"]["previewUrl"], (root/"frame #1.TIFF").as_uri())
+        self.assertEqual(files["recording.mp4"]["previewKind"], "video")
+        self.assertNotIn("previewUrl", files["notes.json"])
+        self.assertNotIn("previewUrl", files["folder.jpg"])
+        self.assertNotIn("link.png", files)
+        self.assertNotIn(".partial.mp4", files)
+
+    async def test_local_and_read_only_usb_media_are_both_previewable(self):
+        await self.category("images")
+        (self.storage.roots["images"]/"frame.png").write_bytes(b"fixture")
+        (self.usb/"movie.MP4").write_bytes(b"fixture")
+        self.volume["readonly"] = True
+        await self.storage.refresh()
+        local = self.storage.state["local"]["entries"][0]
+        usb = self.storage.state["usb"]["entries"][0]
+        self.assertEqual(local["previewUrl"], (self.storage.roots["images"]/"frame.png").as_uri())
+        self.assertEqual(usb["previewKind"], "video")
+        self.assertEqual(usb["previewUrl"], (self.usb/"movie.MP4").as_uri())
 
     async def test_copy_and_move_both_directions_and_verify_contents(self):
         await self.category("videos")

@@ -20,6 +20,13 @@ CATEGORIES = ("recipes", "videos", "images", "diagnostics")
 MAX_ENTRIES = 500
 CHUNK = 1024 * 1024
 USB_MOUNT_ROOTS = (Path("/media"), Path("/run/media"), Path("/mnt"))
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".gif", ".webp"}
+VIDEO_EXTENSIONS = {".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm", ".mpg", ".mpeg"}
+
+
+def media_kind(path):
+    extension = Path(path).suffix.lower()
+    return "image" if extension in IMAGE_EXTENSIONS else "video" if extension in VIDEO_EXTENSIONS else ""
 
 
 def component(value):
@@ -60,8 +67,12 @@ def entries(path):
                 info = entry.stat(follow_symlinks=False)
                 if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
                     continue
-                result.append(dict(name=entry.name, directory=stat.S_ISDIR(info.st_mode),
-                    size=info.st_size if stat.S_ISREG(info.st_mode) else 0, modified=int(info.st_mtime)))
+                item = dict(name=entry.name, directory=stat.S_ISDIR(info.st_mode),
+                    size=info.st_size if stat.S_ISREG(info.st_mode) else 0, modified=int(info.st_mtime))
+                kind = media_kind(entry.name) if stat.S_ISREG(info.st_mode) else ""
+                if kind:
+                    item.update(previewKind=kind, previewUrl=Path(entry.path).absolute().as_uri())
+                result.append(item)
             except FileNotFoundError:
                 continue
     result.sort(key=lambda e: (not e["directory"], e["name"].casefold()))

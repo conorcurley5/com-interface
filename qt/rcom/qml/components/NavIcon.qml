@@ -78,6 +78,8 @@ Canvas {
             ctx.moveTo(6,9);ctx.lineTo(12,15);ctx.lineTo(18,9)
         } else if(name==="play") {
             ctx.moveTo(7,4);ctx.lineTo(20,12);ctx.lineTo(7,20);ctx.closePath();ctx.fill()
+        } else if(name==="pause") {
+            box(6,4,4,16,1);box(14,4,4,16,1);ctx.fill()
         } else if(name==="pencil") {
             ctx.moveTo(4,16);ctx.lineTo(4,21);ctx.lineTo(9,21);ctx.lineTo(21,9)
             ctx.lineTo(16,4);ctx.closePath();line(13,7,18,12);line(4,16,9,21)

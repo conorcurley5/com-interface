@@ -16,8 +16,8 @@ choose a different root when launching the control service. Simulation retains
 its existing `simulation-recipes` directory and uses `simulation-files` for its
 other categories, keeping those files separate from real instrument files.
 
-The Videos and Images folders are available for instrument capture code to write
-to; this change does not add a camera/recording subsystem.
+Basler snapshots appear in Images and recipe recordings in Videos. See
+[Camera setup](camera.md) for capture and recording configuration.
 
 ## One-time Pi setup
 
@@ -70,13 +70,44 @@ mount commands, encrypted-volume unlock or recursive folder transfers.
 4. Tap files to select/deselect them. **Copy to USB / Move to USB** exports the
    selected local files into the displayed USB folder. **Copy to local / Move to
    local** imports the selected USB files into the displayed local category/folder.
-5. Wait for completion, then tap **Unmount** before unplugging. If the drive has
+5. Select one supported image or video and tap **Preview** in that pane to view
+   it. Preview is also available on read-only USB volumes.
+6. Wait for completion, then tap **Unmount** before unplugging. If the drive has
    several mounted partitions, unmount each volume before removing the drive.
 
 **Save diagnostics** writes a timestamped JSON snapshot containing the current
 instrument configuration, drive status, recipe/run state and recent activity,
 then opens the local Diagnostics folder. The file can be exported to USB like
 any other file. This is a control-service snapshot, not a full system journal.
+
+## Image and video previews
+
+Preview opens a full-screen viewer with the filename, source and dimensions.
+Images fit inside the screen with their aspect ratio intact; **+ / −** zoom,
+dragging pans, and **Fit** restores the whole image. Common PNG/JPEG/BMP/GIF
+formats use Qt's asynchronous image reader. TIFF (including Basler snapshots)
+and WebP fall back to FFmpeg when the relevant Qt image plugin is absent.
+
+Videos start with a paused first frame. **Play / Pause**, the timeline and
+**Replay** control silent playback. MP4/M4V, MOV, AVI, MKV, WebM and MPEG are
+recognised; codec support depends on FFmpeg. The display decoder samples video
+at 15 fps and fits it within 1280 × 800 to limit preview CPU/memory usage.
+Original media files are unaffected. A malformed or unavailable file displays
+an error in the viewer, with Close still available.
+
+Install the existing recording dependency once if needed:
+
+```sh
+sudo apt install ffmpeg
+```
+
+This does not require Qt Multimedia or another Python package. Preview decoding
+runs in a separate process owned by the console. Closing the viewer, changing
+storage location/page or removing its source from the file list stops decoding
+and releases the file. The viewer closes when its USB volume disappears. Copy,
+move and multiselection retain their existing behaviour; Preview is enabled only
+for a single supported regular file. Hidden/in-progress files and symbolic links
+are excluded from the file lists.
 
 ## Transfer behaviour
 
@@ -125,3 +156,6 @@ insufficient space, write failure/unplug, source changes, recipe import/limits,
 path/link rejection, read-only media, diagnostics and Stop concurrency. Qt smoke
 tests exercise the actual tab at 1280×800 and 1024×600. Real UDisks permissions,
 USB filesystem ownership and physical hotplug must still be checked on the Pi.
+Decoder tests additionally exercise actual TIFF conversion and MP4 playback,
+pause, seeking, replay, corrupt input and resource release. UI checks open local
+and USB previews, zoom images, seek video and close the viewer on USB removal.
