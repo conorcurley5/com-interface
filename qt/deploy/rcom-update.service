@@ -1,0 +1,20 @@
+[Unit]
+Description=Fetch and install the configured RCOM GitHub update
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/local/bin/rcom-update --github
+StateDirectory=rcom-updates
+StateDirectoryMode=0755
+Environment=PYTHONUNBUFFERED=1
+Environment=GIT_TERMINAL_PROMPT=0
+TimeoutStartSec=15min
+TimeoutStopSec=45
+UMask=0022
+# Deliberately independent of the services it stops and restarts.
+# This unit is started on demand; do not enable it at boot.

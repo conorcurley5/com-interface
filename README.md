@@ -1,3 +1,9 @@
+The new Raspberry Pi instrument application is in **[qt/](qt/README.md)**: a Qt
+Quick / PySide6 touchscreen console with a separate headless control service,
+recipe execution, simulator and systemd deployment configuration.
+
+The Next.js application below is preserved as reference material.
+
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
 ## Getting Started

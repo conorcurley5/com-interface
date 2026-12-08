@@ -1,0 +1,952 @@
+diff --git a/documentation/usb-transport.md b/documentation/usb-transport.md
+new file mode 100644
+index 0000000..8e21924
+--- /dev/null
++++ b/documentation/usb-transport.md
+@@ -0,0 +1,61 @@
++# Nonblocking native USB transport
++
++The ESP32-S3 build uses Arduino USB CDC (`ARDUINO_USB_MODE=0`). In the installed
++Arduino core 2.0.17, `USBCDC::write()` waits in a loop when the TinyUSB transmit
++FIFO is full. Its TX timeout covers the mutex, not the FIFO wait. Calling it from
++`loop()` can prevent command, CAN and motion updates from progressing if USB
++stops draining. Reset recovery and Pi telemetry logs are consistent with that
++failure, but the original hardware stall has not been captured directly.
++
++`SerialManager::sendJson()` now serialises into fixed-size application buffers.
++`SerialManager::update()` runs once per main-loop iteration and makes at most one
++64-byte output attempt. `UsbCdcTransport` owns TX and calls TinyUSB's FIFO API
++directly, writing no more than its reported free space. It does not call
++`USBCDC::write()`, wait for space or retry within the same iteration.
++
++## Framing and queue behaviour
++
++- Replies have a 2048-byte limit including LF. Oversized replies are dropped
++  whole, rather than producing truncated JSON.
++- Eight command replies can wait in FIFO order, plus one active frame. Routine
++  status polls (`type: "status", id: 0`) use a separate, coalesced latest-value
++  buffer. Status requests with other IDs remain ordinary command replies.
++- An active frame finishes before another frame starts, including after short or
++  zero-byte writes. Command replies take priority over a not-yet-started poll
++  reply. No bytes from different JSON lines are interleaved.
++- A full reply queue drops the new reply and increments a diagnostic counter.
++  It never blocks the control loop or retries a command. A missing reply still
++  means an unknown command outcome to the host; motion must not be replayed.
++- An observed USB disconnect drops queued output, partial input and unread old
++  requests. The output FIFO is cleared and the next connection starts with LF
++  to resynchronise any host-side partial line. This does not cancel already
++  accepted drive operations or introduce a host-loss motion watchdog.
++- Receive processing is limited to 256 bytes per call. An oversized input line
++  is discarded through its LF; a command-shaped suffix cannot be executed.
++
++Raw `Serial.print/printf/println` diagnostics were removed from active runtime
++modules. Drive failures continue to appear in JSON replies and status fields.
++The excluded legacy `FestoDrive/` implementation is unchanged. Future logging
++must use a bounded queue or a separate transport, never direct USB writes.
++
++Status replies additionally expose `uptimeMs`, `serialTxDroppedFrames`,
++`serialTxBlockedUpdates`, and `serialTxQueuedReplies`. A blocked-update count
++means the FIFO made no progress on that iteration, not necessarily a failure;
++normal asynchronous USB transfers can briefly have no free space.
++
++## Validation and flashing
++
++Run `sh test_host/run_tests.sh` after installing project dependencies with
++`pio pkg install`. An existing ArduinoJson checkout can alternatively be supplied
++through `ARDUINOJSON_INCLUDE`. The new transport tests compile the real
++SerialManager, USB adapter and ArduinoJson against fake USB FIFO functions.
++They cover full/zero-progress TX, short writes and frame ordering, telemetry
++coalescing, queue overflow, disconnect/reconnect, stale queued output, bounded
++receive work and oversized input/output. The runner also rejects raw USB prints
++and blocking loops in the active transport/motion modules.
++
++The staged ESP32-S3 release build and all host suites pass. Flash the resulting
++source using the normal PlatformIO upload workflow with motion stopped. The
++physical instrument still needs a sustained motion/camera run and a host that
++temporarily stops reading USB: CAN updates must continue without an MCU reset,
++and the Pi must require normal recovery after reconnection.
+diff --git a/include/SerialManager.h b/include/SerialManager.h
+index e2543ee..66fd0f1 100644
+--- a/include/SerialManager.h
++++ b/include/SerialManager.h
+@@ -6,28 +6,84 @@
+ 
+ class SerialManager {
+ public:
+-    explicit SerialManager(Stream& serial);
++    using Connected = bool (*)();
++    using WriteSome = size_t (*)(const uint8_t*, size_t);
++    using ClearOutput = void (*)();
+ 
++    SerialManager(Stream& serial, Connected connected,
++                  WriteSome writeSome, ClearOutput clearOutput);
+     void begin();
+-
+-    // Returns true when a complete newline-terminated JSON line is available.
++    // One bounded TX attempt per main-loop iteration; never waits for USB.
++    void update();
+     bool readLine(char* out, size_t outSize);
+ 
+     template <typename TJsonDocument>
+-    void sendJson(const TJsonDocument& doc) {
+-        serializeJson(doc, _serial);
+-        _serial.println();
++    bool sendJson(const TJsonDocument& doc) {
++        // Only unsolicited poll replies may be coalesced. Explicit status
++        // requests retain their IDs and FIFO ordering with command replies.
++        const bool telemetry = doc["type"] == "status" && doc["id"] == 0;
++        if (doc.overflowed() || measureJson(doc) > FrameCapacity - 1) {
++            ++_droppedFrames;
++            return false;
++        }
++        if (!_connected()) {
++            ++_droppedFrames;
++            return false;
++        }
++        if (!telemetry && _replyCount == ReplyCapacity) {
++            ++_droppedFrames;
++            return false;
++        }
++        Frame& frame = telemetry ? _telemetry
++            : _replies[(_replyHead + _replyCount) % ReplyCapacity];
++        frame.length = serializeJson(doc, frame.bytes, FrameCapacity - 1);
++        frame.bytes[frame.length++] = '\n';
++        if (!telemetry) {
++            ++_replyCount;
++        }
++        return true;
+     }
+ 
+     void sendError(int32_t id, const char* error);
+     void sendOk(int32_t id);
++    uint32_t droppedFrames() const { return _droppedFrames; }
++    uint32_t blockedUpdates() const { return _blockedUpdates; }
++    size_t queuedReplies() const { return _replyCount; }
+ 
+ private:
++    static constexpr size_t FrameCapacity = 2048;
++    static constexpr size_t ReplyCapacity = 8;
++    static constexpr size_t IoBudget = 256;
++    static constexpr size_t TxChunk = 64;
++
++    struct Frame {
++        char bytes[FrameCapacity]{};
++        size_t length = 0;
++    };
++
+     Stream& _serial;
++    Connected _connected;
++    WriteSome _writeSome;
++    ClearOutput _clearOutput;
++    Frame _replies[ReplyCapacity]{};
++    Frame _telemetry{};
++    Frame _active{};
++    size_t _replyHead = 0;
++    size_t _replyCount = 0;
++    size_t _txOffset = 0;
++    bool _wasConnected = false;
++    bool _separatorPending = true;
++    bool _drainingInput = false;
++    uint32_t _droppedFrames = 0;
++    uint32_t _blockedUpdates = 0;
+ 
+     static constexpr size_t RX_BUFFER_SIZE = 1024;
+-    char _rxBuffer[RX_BUFFER_SIZE];
++    char _rxBuffer[RX_BUFFER_SIZE]{};
+     size_t _rxIndex = 0;
++    bool _discardRx = false;
++
++    void clearSession();
++    void drainInput();
+ };
+ 
+ #endif
+diff --git a/include/UsbCdcTransport.h b/include/UsbCdcTransport.h
+new file mode 100644
+index 0000000..748cd18
+--- /dev/null
++++ b/include/UsbCdcTransport.h
+@@ -0,0 +1,11 @@
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++
++// Exclusive USB TX owner. All application output must pass through SerialManager.
++namespace UsbCdcTransport {
++bool connected();
++size_t writeSome(const uint8_t* data, size_t size);
++void clearOutput();
++}
+diff --git a/src/CANOpenHeartbeat.cpp b/src/CANOpenHeartbeat.cpp
+index f2a3481..e6e455a 100644
+--- a/src/CANOpenHeartbeat.cpp
++++ b/src/CANOpenHeartbeat.cpp
+@@ -3,27 +3,22 @@
+ 
+ bool CANOpenHeartbeat::addNode(uint8_t nodeId, uint32_t heartbeatTimeoutMs, uint32_t nmtTimeoutMs) {
+     if (nodeId == 0 || nodeId > 127) {
+-        Serial.println("ERR: Node ID is out of range (1-127)");
+         return false;
+     }
+ 
+     if (heartbeatTimeoutMs == 0) {
+-        Serial.println("ERR: Heartbeat timeout value is zero");
+         return false;
+     }
+ 
+     if (nmtTimeoutMs == 0) {
+-        Serial.println("ERR: NMT timeout value is zero");
+         return false;
+     }
+ 
+     if (configuredNodeCount >= MaxNodes) {
+-        Serial.println("ERR: Maximum number of nodes reached");
+         return false;
+     }
+ 
+     if (findNode(nodeId) != nullptr) {
+-        Serial.println("ERR: Node ID already exists");
+         return false;
+     }
+ 
+@@ -53,7 +48,6 @@ bool CANOpenHeartbeat::requestNMTStateChange(
+     NMTCommand command) {
+     HeartbeatNode* node = findNode(nodeId);
+     if (!node){
+-        Serial.println("ERR: Node not found for NMT state change request");
+         return false;
+     }
+ 
+@@ -100,14 +94,12 @@ void CANOpenHeartbeat::updateNodes () {
+                     node.requestedNMTCommand = NMTCommand::None;
+                     node._retries = 0;
+ 
+-                    Serial.println("ERR: NMT command failed after maximum retries");
+                     continue;
+                 }
+ 
+                 // Increment retries.
+                 ++node._retries;
+ 
+-                Serial.printf("ERR: NMT command failed, consuming retry %u \n", node._retries);
+             }
+         }
+     }
+@@ -265,7 +257,6 @@ void CANOpenHeartbeat::sendNMTCommand(HeartbeatNode* node, NMTCommand command) {
+     frame.data[1] = nodeId;
+ 
+     if (!can.queueTransmit(frame)) {
+-        Serial.println("ERR: Failed to send NMT command");
+         return;
+     }
+ 
+diff --git a/src/CANOpenSDO.cpp b/src/CANOpenSDO.cpp
+index e0d23aa..b9ff723 100644
+--- a/src/CANOpenSDO.cpp
++++ b/src/CANOpenSDO.cpp
+@@ -114,9 +114,7 @@ void CANOpenSDO::createSDOResponse(SDOResponseType type, uint8_t* data, uint8_t
+ 
+     // TODO: If this returns false, then we should make an overflow error.
+     if (!_responses.push(response)) {
+-        Serial.println("SDO response buffer overflow");
+         buffer_overflows++;
+-        Serial.printf("Buffer overflows: %u \n", buffer_overflows);
+     }
+ 
+     return;
+@@ -308,7 +306,6 @@ void CANOpenSDO::update() {
+                     startSDOWritePreflight();
+                     break;
+                 default:
+-                    Serial.println("Unknown SDO method");
+                     _event.state = SDOState::IDLE;
+                     break;
+             }
+@@ -327,7 +324,6 @@ void CANOpenSDO::update() {
+                     startSDOWriteVerification();
+                     break;
+                 default:
+-                    Serial.println("Unknown SDO method");
+                     _event.state = SDOState::IDLE;
+                     break;
+             }
+@@ -335,7 +331,6 @@ void CANOpenSDO::update() {
+             break;
+ 
+         default:
+-            Serial.println("Unknown SDO state");
+             break;
+     }
+ }
+diff --git a/src/CiA402Drive.cpp b/src/CiA402Drive.cpp
+index 892dd1f..a026388 100644
+--- a/src/CiA402Drive.cpp
++++ b/src/CiA402Drive.cpp
+@@ -126,11 +126,6 @@ void CiA402Drive::handleStateChange() {
+         return;
+     }
+ 
+-    Serial.printf(
+-        "%s -> %s\n",
+-        toString(_previousState),
+-        toString(_actualState)
+-    );
+     _pendingTransition.active = false;
+     _previousState = _actualState;
+ }
+diff --git a/src/CommandManager.cpp b/src/CommandManager.cpp
+index dbf01dd..9b33b57 100644
+--- a/src/CommandManager.cpp
++++ b/src/CommandManager.cpp
+@@ -1289,6 +1289,10 @@ void CommandManager::sendStatus(int32_t id) {
+     res["id"] = id;
+     res["ok"] = true;
+     res["type"] = "status";
++    res["uptimeMs"] = millis();
++    res["serialTxDroppedFrames"] = _serial.droppedFrames();
++    res["serialTxBlockedUpdates"] = _serial.blockedUpdates();
++    res["serialTxQueuedReplies"] = _serial.queuedReplies();
+ 
+     if (_state != nullptr) {
+         res["statusword"] = _state->statusword;
+diff --git a/src/DriveManager.cpp b/src/DriveManager.cpp
+index 71ecea8..9b638e7 100644
+--- a/src/DriveManager.cpp
++++ b/src/DriveManager.cpp
+@@ -1742,7 +1742,6 @@ void DriveManager::requestDriveCommand (DriveStateCommand command) {
+ 
+ void DriveManager::requestDriveMotionCommand (DriveMotionCommand command) {
+     if (_stateMachine != DriveState::Ready) {
+-        Serial.println("ERR: Drive not ready for motion command");
+         return;
+     }
+ 
+@@ -1766,7 +1765,6 @@ void DriveManager::handleDriveNotReady() {
+         }
+ 
+         if ((millis() - _transitionStartTimeMs) > _transitionTimeoutMs) {
+-            Serial.println("ERR: NMT transition timeout");
+             _nmtTransitionActive = false;
+             _transitionStartTimeMs = 0;
+             return;
+@@ -1803,7 +1801,6 @@ void DriveManager::handleDriveFault() {
+ void DriveManager::checkDriveCommandTimeout() {
+     if (_command != DriveStateCommand::None) {
+         if ((millis() - _driveCommandStartTime) > _transitionTimeoutMs) {
+-            Serial.println("ERR: Drive command timeout");
+             _command = DriveStateCommand::None;
+             _driveCommandStartTime = 0;
+         }
+@@ -1859,7 +1856,6 @@ void DriveManager::handleDriveReady() {
+             break;
+         case DriveMotionCommandState::Error:
+             // TODO: Handle error state. Dispatch to error handling routines once implemented later.
+-            Serial.println("ERR: Motion command error");
+             _motionCommandState = DriveMotionCommandState::None;
+             _motionCommand = DriveMotionCommand::None;
+             break;
+diff --git a/src/SerialManager.cpp b/src/SerialManager.cpp
+index a7a1c2f..2dfc76a 100644
+--- a/src/SerialManager.cpp
++++ b/src/SerialManager.cpp
+@@ -1,42 +1,126 @@
+ #include "SerialManager.h"
+ 
+-SerialManager::SerialManager(Stream& serial)
+-    : _serial(serial) {}
++SerialManager::SerialManager(Stream& serial, Connected connected,
++                             WriteSome writeSome, ClearOutput clearOutput)
++    : _serial(serial), _connected(connected), _writeSome(writeSome),
++      _clearOutput(clearOutput) {}
++
++void SerialManager::clearSession() {
++    _replyHead = _replyCount = _txOffset = 0;
++    _telemetry.length = _active.length = 0;
++    _rxIndex = 0;
++    _discardRx = false;
++    _separatorPending = true;
++}
+ 
+ void SerialManager::begin() {
+-    // The concrete transport is initialized by the Arduino core or setup().
+-    // Stream intentionally exposes only transport-independent I/O.
++    // Arduino initializes native USB before setup(). Do not use Stream::write:
++    // the installed USBCDC implementation can wait forever on a full TX FIFO.
++    clearSession();
++    _wasConnected = _connected();
++    _drainingInput = false;
+ }
+ 
+-bool SerialManager::readLine(char* out, size_t outSize) {
+-    while (_serial.available() > 0) {
+-        char c = static_cast<char>(_serial.read());
++void SerialManager::drainInput() {
++    for (size_t count = 0; count < IoBudget && _serial.available() > 0; ++count) {
++        if (_serial.read() < 0) {
++            break;
++        }
++    }
++    _drainingInput = _serial.available() > 0;
++}
++
++void SerialManager::update() {
++    if (!_connected()) {
++        if (_wasConnected) {
++            _clearOutput();
++            clearSession();
++        }
++        _wasConnected = false;
++        // Discard old requests rather than executing them in a new session.
++        drainInput();
++        return;
++    }
++    if (!_wasConnected) {
++        _wasConnected = true;
++        _drainingInput = true;
++    }
++    if (_drainingInput) {
++        drainInput();
++    }
++    if (_separatorPending) {
++        const uint8_t newline = '\n';
++        if (_writeSome(&newline, 1) == 1) {
++            _separatorPending = false;
++        } else {
++            ++_blockedUpdates;
++        }
++        return;
++    }
++    if (_active.length == 0) {
++        if (_replyCount > 0) {
++            _active = _replies[_replyHead];
++            _replyHead = (_replyHead + 1) % ReplyCapacity;
++            --_replyCount;
++        } else if (_telemetry.length > 0) {
++            _active = _telemetry;
++            _telemetry.length = 0;
++        } else {
++            return;
++        }
++        _txOffset = 0;
++    }
+ 
++    const size_t remaining = _active.length - _txOffset;
++    const size_t count = remaining < TxChunk ? remaining : TxChunk;
++    const size_t written = _writeSome(
++        reinterpret_cast<const uint8_t*>(_active.bytes + _txOffset), count);
++    if (written == 0) {
++        ++_blockedUpdates;
++        return;
++    }
++    _txOffset += written;
++    if (_txOffset == _active.length) {
++        _active.length = 0;
++    }
++}
++
++bool SerialManager::readLine(char* out, size_t outSize) {
++    if (!_connected() || _drainingInput || out == nullptr || outSize == 0) {
++        return false;
++    }
++    // Bound receive work too: a noisy/flooded host cannot monopolize loop().
++    for (size_t count = 0; count < IoBudget && _serial.available() > 0; ++count) {
++        const int value = _serial.read();
++        if (value < 0) {
++            break;
++        }
++        const char c = static_cast<char>(value);
+         if (c == '\r') {
+             continue;
+         }
+-
+         if (c == '\n') {
+-            _rxBuffer[_rxIndex] = '\0';
+-
+-            if (_rxIndex == 0) {
+-                return false;
++            const bool valid = !_discardRx && _rxIndex > 0 && _rxIndex < outSize;
++            if (valid) {
++                memcpy(out, _rxBuffer, _rxIndex);
++                out[_rxIndex] = '\0';
+             }
+-
+-            strncpy(out, _rxBuffer, outSize - 1);
+-            out[outSize - 1] = '\0';
+             _rxIndex = 0;
+-            return true;
++            _discardRx = false;
++            if (valid) {
++                return true;
++            }
++            continue;
+         }
+-
+-        if (_rxIndex < RX_BUFFER_SIZE - 1) {
+-            _rxBuffer[_rxIndex++] = c;
+-        } else {
+-            // Incoming command too long. Drop it and resync on next line.
+-            _rxIndex = 0;
++        if (!_discardRx) {
++            if (_rxIndex < RX_BUFFER_SIZE - 1) {
++                _rxBuffer[_rxIndex++] = c;
++            } else {
++                _rxIndex = 0;
++                _discardRx = true;
++            }
+         }
+     }
+-
+     return false;
+ }
+ 
+diff --git a/src/UsbCdcTransport.cpp b/src/UsbCdcTransport.cpp
+new file mode 100644
+index 0000000..6d3c3c6
+--- /dev/null
++++ b/src/UsbCdcTransport.cpp
+@@ -0,0 +1,27 @@
++#include "UsbCdcTransport.h"
++
++#include <tusb.h>
++
++bool UsbCdcTransport::connected() {
++    return tud_cdc_n_connected(0);
++}
++
++size_t UsbCdcTransport::writeSome(const uint8_t* data, size_t size) {
++    if (!connected() || data == nullptr || size == 0) {
++        return 0;
++    }
++    const size_t available = tud_cdc_n_write_available(0);
++    size_t count = size < available ? size : available;
++    if (count > 64) {
++        count = 64;
++    }
++    // Use TinyUSB's bounded FIFO API directly. USBCDC::write loops until every
++    // byte fits, even after its configured mutex timeout has elapsed.
++    const size_t written = count == 0 ? 0 : tud_cdc_n_write(0, data, count);
++    tud_cdc_n_write_flush(0);
++    return written;
++}
++
++void UsbCdcTransport::clearOutput() {
++    tud_cdc_n_write_clear(0);
++}
+diff --git a/src/main.cpp b/src/main.cpp
+index 1f1cf02..817cf80 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -10,6 +10,7 @@
+ #include <DriveManager.h>
+ #include <DriveFeedbackPDO.h>
+ #include <SerialManager.h>
++#include <UsbCdcTransport.h>
+ #include <CommandManager.h>
+ #include <PositionPDO.h>
+ #include <TorquePDO.h>
+@@ -32,7 +33,8 @@ PositionPDO positionPDO(can, &driveStatus, NODE_ID);
+ VelocityPDO velocityPDO(can, &driveStatus, NODE_ID);
+ VelocitySong velocitySong(&driveStatus);
+ TorquePDO torquePDO(can, &driveStatus, NODE_ID);
+-SerialManager serialManager(Serial);
++SerialManager serialManager(Serial, UsbCdcTransport::connected,
++  UsbCdcTransport::writeSome, UsbCdcTransport::clearOutput);
+ CommandManager commandManager(
+   serialManager,
+   driveManager,
+@@ -67,8 +69,8 @@ static void sendBootEvent(const char* state, bool canReady) {
+ }
+ 
+ void setup() {
+-  serialManager.begin();
+   waitForSerialConnection();
++  serialManager.begin();
+ 
+   const bool canReady = can.begin();
+   if (canReady) {
+@@ -81,6 +83,7 @@ void setup() {
+ }
+ 
+ void loop() {
++  serialManager.update();
+   commandManager.poll();
+   const bool processDataAllowed =
+     !driveManager.isBusy() &&
+diff --git a/test_host/run_tests.sh b/test_host/run_tests.sh
+index 53940cb..4ff7221 100755
+--- a/test_host/run_tests.sh
++++ b/test_host/run_tests.sh
+@@ -19,12 +19,21 @@ if rg --line-number \
+     src/PositionPDO.cpp \
+     src/TorquePDO.cpp \
+     src/DriveFeedbackPDO.cpp \
++    src/SerialManager.cpp \
++    src/UsbCdcTransport.cpp \
+     src/DriveManager.cpp
+ then
+     echo "Blocking delay or wait loop found in non-blocking SDO motion code" >&2
+     exit 1
+ fi
+ 
++if rg --line-number --glob '!**/FestoDrive/**' \
++    '^[[:space:]]*Serial\.(write|print|println|printf|flush)[[:space:]]*\(' src
++then
++    echo "Blocking raw USB output found outside the bounded serial transport" >&2
++    exit 1
++fi
++
+ test_build_dir=$(mktemp -d "${TMPDIR:-/tmp}/rcom-sdo-motion-tests.XXXXXX")
+ homing_binary="$test_build_dir/test_sdo_homing"
+ position_binary="$test_build_dir/test_sdo_position"
+@@ -35,6 +44,7 @@ position_torque_pdo_binary="$test_build_dir/test_position_torque_pdo"
+ feedback_pdo_binary="$test_build_dir/test_drive_feedback_pdo"
+ heartbeat_binary="$test_build_dir/test_canopen_heartbeat"
+ manager_binary="$test_build_dir/test_sdo_motion_manager"
++serial_binary="$test_build_dir/test_serial_manager"
+ 
+ cleanup() {
+     rm -f -- \
+@@ -46,7 +56,8 @@ cleanup() {
+         "$position_torque_pdo_binary" \
+         "$feedback_pdo_binary" \
+         "$heartbeat_binary" \
+-        "$manager_binary"
++        "$manager_binary" \
++        "$serial_binary"
+     rmdir -- "$test_build_dir"
+ }
+ trap cleanup EXIT
+@@ -54,6 +65,18 @@ trap cleanup EXIT
+ common_flags="-std=c++11 -Wall -Wextra -Werror -pedantic"
+ common_sources="src/SDOSequencer.cpp"
+ 
++# ArduinoJson is the actual project dependency, not a serialisation mock.
++arduinojson_include="${ARDUINOJSON_INCLUDE:-.pio/libdeps/esp32-s3-devkitc-1/ArduinoJson/src}"
++if [ ! -f "$arduinojson_include/ArduinoJson.h" ]; then
++    echo "Install project dependencies with pio pkg install, or set ARDUINOJSON_INCLUDE" >&2
++    exit 1
++fi
++
++# shellcheck disable=SC2086
++c++ $common_flags -Itest_host/serial_fakes -Iinclude -I"$arduinojson_include" \
++    src/SerialManager.cpp src/UsbCdcTransport.cpp test_host/test_serial_manager.cpp \
++    -o "$serial_binary"
++
+ # shellcheck disable=SC2086
+ c++ $common_flags -Itest_host/fakes -Iinclude \
+     $common_sources \
+@@ -134,3 +157,4 @@ c++ $common_flags -Itest_host/fakes -Iinclude \
+ "$feedback_pdo_binary"
+ "$heartbeat_binary"
+ "$manager_binary"
++"$serial_binary"
+diff --git a/test_host/serial_fakes/Arduino.h b/test_host/serial_fakes/Arduino.h
+new file mode 100644
+index 0000000..b27e781
+--- /dev/null
++++ b/test_host/serial_fakes/Arduino.h
+@@ -0,0 +1,14 @@
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <cstring>
++
++// Intentionally no write()/print(): the protocol must never call Arduino's
++// blocking USB output functions, even in a future change.
++class Stream {
++public:
++    virtual ~Stream() = default;
++    virtual int available() = 0;
++    virtual int read() = 0;
++};
+diff --git a/test_host/serial_fakes/tusb.h b/test_host/serial_fakes/tusb.h
+new file mode 100644
+index 0000000..fb4cdda
+--- /dev/null
++++ b/test_host/serial_fakes/tusb.h
+@@ -0,0 +1,9 @@
++#pragma once
++
++#include <cstdint>
++
++bool tud_cdc_n_connected(uint8_t itf);
++uint32_t tud_cdc_n_write_available(uint8_t itf);
++uint32_t tud_cdc_n_write(uint8_t itf, const void* data, uint32_t size);
++uint32_t tud_cdc_n_write_flush(uint8_t itf);
++bool tud_cdc_n_write_clear(uint8_t itf);
+diff --git a/test_host/test_serial_manager.cpp b/test_host/test_serial_manager.cpp
+new file mode 100644
+index 0000000..3fcf27a
+--- /dev/null
++++ b/test_host/test_serial_manager.cpp
+@@ -0,0 +1,268 @@
++#include "SerialManager.h"
++#include "UsbCdcTransport.h"
++#include <tusb.h>
++
++#include <algorithm>
++#include <cassert>
++#include <iostream>
++#include <string>
++#include <vector>
++
++class Input : public Stream {
++public:
++    std::string bytes;
++    size_t offset = 0;
++    size_t reads = 0;
++    int available() override { return static_cast<int>(bytes.size() - offset); }
++    int read() override {
++        ++reads;
++        return offset < bytes.size() ? static_cast<uint8_t>(bytes[offset++]) : -1;
++    }
++};
++
++struct Fixture;
++static Fixture* fixture = nullptr;
++
++struct Fixture {
++    Input input;
++    bool connected = true;
++    size_t space = 64;
++    size_t shortWrite = 64;
++    size_t writes = 0;
++    size_t flushes = 0;
++    size_t clears = 0;
++    std::string output;
++    SerialManager manager;
++
++    Fixture() : manager(input, UsbCdcTransport::connected,
++                        UsbCdcTransport::writeSome, UsbCdcTransport::clearOutput) {
++        fixture = this;
++        manager.begin();
++        manager.update(); // Initial newline resynchronises a partial host line.
++        output.clear();
++        writes = flushes = 0;
++    }
++
++    void tick(size_t count = 1000) {
++        for (size_t i = 0; i < count; ++i) {
++            const size_t before = writes;
++            manager.update();
++            assert(writes - before <= 1);
++        }
++    }
++
++    std::vector<JsonDocument> messages() const {
++        std::vector<JsonDocument> result;
++        size_t start = 0;
++        for (size_t end = output.find('\n'); end != std::string::npos;
++             end = output.find('\n', start)) {
++            if (end > start) {
++                JsonDocument doc;
++                assert(!deserializeJson(doc, output.substr(start, end - start)));
++                result.push_back(doc);
++            }
++            start = end + 1;
++        }
++        assert(start == output.size());
++        return result;
++    }
++
++    void status(int sample, int id = 0) {
++        JsonDocument doc;
++        doc["id"] = id;
++        doc["type"] = "status";
++        doc["ok"] = true;
++        doc["sample"] = sample;
++        assert(manager.sendJson(doc));
++    }
++};
++
++bool tud_cdc_n_connected(uint8_t itf) {
++    assert(itf == 0);
++    return fixture->connected;
++}
++uint32_t tud_cdc_n_write_available(uint8_t itf) {
++    assert(itf == 0);
++    return static_cast<uint32_t>(fixture->space);
++}
++uint32_t tud_cdc_n_write(uint8_t itf, const void* data, uint32_t size) {
++    assert(itf == 0 && size <= fixture->space && size <= 64);
++    ++fixture->writes;
++    const size_t count = std::min(static_cast<size_t>(size), fixture->shortWrite);
++    fixture->output.append(static_cast<const char*>(data), count);
++    return static_cast<uint32_t>(count);
++}
++uint32_t tud_cdc_n_write_flush(uint8_t itf) {
++    assert(itf == 0);
++    ++fixture->flushes;
++    return 0;
++}
++bool tud_cdc_n_write_clear(uint8_t itf) {
++    assert(itf == 0);
++    ++fixture->clears;
++    return true;
++}
++
++static void test_full_usb_fifo_keeps_input_and_control_running() {
++    Fixture f;
++    f.space = 0;
++    f.manager.sendOk(11);
++    f.input.bytes = "{\"id\":12,\"cmd\":\"stop\"}\n";
++    size_t controlUpdates = 0;
++    for (size_t i = 0; i < 10000; ++i) {
++        f.manager.update();
++        ++controlUpdates;
++    }
++    char line[1024];
++    assert(f.manager.readLine(line, sizeof(line)));
++    assert(std::string(line).find("stop") != std::string::npos);
++    assert(controlUpdates == 10000 && f.writes == 0);
++    assert(f.flushes == 10000 && f.manager.blockedUpdates() == 10000);
++    f.space = 64;
++    f.tick();
++    const auto messages = f.messages();
++    assert(messages.size() == 1 && messages[0]["id"] == 11);
++}
++
++static void test_telemetry_coalesces_but_explicit_replies_keep_fifo_order() {
++    Fixture f;
++    for (int i = 0; i < 1000; ++i) {
++        f.status(i);
++    }
++    f.manager.sendOk(40);
++    f.manager.sendError(41, "drive_fault");
++    f.status(7, 42);
++    f.status(8, 43);
++    f.tick();
++    const auto messages = f.messages();
++    assert(messages.size() == 5);
++    for (size_t i = 0; i < 4; ++i) {
++        assert(messages[i]["id"] == static_cast<int>(40 + i));
++    }
++    assert(messages[4]["id"] == 0 && messages[4]["sample"] == 999);
++    assert(f.manager.droppedFrames() == 0);
++}
++
++static void test_short_writes_never_interleave_json_frames() {
++    Fixture f;
++    f.space = 3;
++    f.shortWrite = 1;
++    f.status(1);
++    f.tick(3); // Start a status line, but do not finish it.
++    f.manager.sendOk(9);
++    f.status(2);
++    f.status(3);
++    f.tick();
++    const auto messages = f.messages();
++    assert(messages.size() == 3);
++    assert(messages[0]["sample"] == 1);
++    assert(messages[1]["id"] == 9);
++    assert(messages[2]["sample"] == 3);
++}
++
++static void test_zero_progress_and_queue_overflow_are_bounded() {
++    Fixture f;
++    f.shortWrite = 0;
++    for (int i = 0; i < 8; ++i) {
++        f.manager.sendOk(i + 1);
++    }
++    JsonDocument rejected;
++    rejected["id"] = 99;
++    rejected["ok"] = true;
++    assert(!f.manager.sendJson(rejected));
++    f.tick(10000);
++    assert(f.writes == 10000 && f.manager.blockedUpdates() == 10000);
++    assert(f.manager.droppedFrames() == 1 && f.manager.queuedReplies() == 7);
++    f.shortWrite = 64;
++    f.tick();
++    const auto messages = f.messages();
++    assert(messages.size() == 8);
++    for (size_t i = 0; i < messages.size(); ++i) {
++        assert(messages[i]["id"] == static_cast<int>(i + 1));
++    }
++}
++
++static void test_disconnect_drops_stale_replies_and_partial_input() {
++    Fixture f;
++    f.shortWrite = 1;
++    f.manager.sendOk(1);
++    f.manager.sendOk(2);
++    f.tick(3);
++    assert(f.output.size() == 3);
++    f.input.bytes = "{\"id\":1";
++    char line[1024];
++    assert(!f.manager.readLine(line, sizeof(line)));
++    f.connected = false;
++    f.input.bytes += std::string(1000, 'x');
++    f.manager.update();
++    assert(f.input.available() > 0);
++    assert(f.manager.queuedReplies() == 0 && f.clears == 1);
++    f.connected = true;
++    f.shortWrite = 64;
++    f.tick(5);
++    assert(f.input.available() == 0);
++    // The newline closes any previously delivered partial host frame.
++    assert(f.output == "{\"i\n");
++    f.output.clear();
++    f.input.bytes += "{\"id\":7,\"cmd\":\"ping\"}\n";
++    assert(f.manager.readLine(line, sizeof(line)));
++    assert(std::string(line) == "{\"id\":7,\"cmd\":\"ping\"}");
++    f.manager.sendOk(7);
++    f.tick();
++    const auto messages = f.messages();
++    assert(messages.size() == 1 && messages[0]["id"] == 7);
++}
++
++static void test_disconnected_output_is_not_replayed() {
++    Fixture f;
++    f.connected = false;
++    f.manager.update();
++    f.manager.sendOk(8);
++    assert(f.manager.droppedFrames() == 1);
++    const size_t writes = f.writes;
++    f.tick();
++    assert(f.writes == writes);
++    f.connected = true;
++    f.tick();
++    assert(f.messages().empty());
++}
++
++static void test_oversized_rx_discards_the_entire_line_with_bounded_work() {
++    Fixture f;
++    f.input.bytes = std::string(1024, 'x') +
++        "{\"id\":99,\"cmd\":\"move_abs\"}\n\r\n{\"id\":100,\"cmd\":\"ping\"}\r\n";
++    char line[1024];
++    bool received = false;
++    for (size_t i = 0; i < 10 && !received; ++i) {
++        const size_t before = f.input.reads;
++        received = f.manager.readLine(line, sizeof(line));
++        assert(f.input.reads - before <= 256);
++    }
++    assert(received);
++    assert(std::string(line) == "{\"id\":100,\"cmd\":\"ping\"}");
++}
++
++static void test_oversized_tx_never_sends_truncated_json() {
++    Fixture f;
++    JsonDocument doc;
++    doc["id"] = 1;
++    doc["message"] = std::string(3000, 'x');
++    assert(!f.manager.sendJson(doc));
++    assert(f.manager.droppedFrames() == 1);
++    f.manager.sendOk(2);
++    f.tick();
++    const auto messages = f.messages();
++    assert(messages.size() == 1 && messages[0]["id"] == 2);
++}
++
++int main() {
++    test_full_usb_fifo_keeps_input_and_control_running();
++    test_telemetry_coalesces_but_explicit_replies_keep_fifo_order();
++    test_short_writes_never_interleave_json_frames();
++    test_zero_progress_and_queue_overflow_are_bounded();
++    test_disconnect_drops_stale_replies_and_partial_input();
++    test_disconnected_output_is_not_replayed();
++    test_oversized_rx_discards_the_entire_line_with_bounded_work();
++    test_oversized_tx_never_sends_truncated_json();
++    std::cout << "Serial USB transport: 8 tests passed\n";
++}

@@ -1,0 +1,18 @@
+{
+  "port": "/dev/serial/by-id/CONFIGURE-ESP32-PORT",
+  "baud": 115200,
+  "max_speed": 1500,
+  "acceleration": 1000,
+  "deceleration": 1000,
+  "quick_stop_deceleration": 2000,
+  "min_position": -100000,
+  "max_position": 100000,
+  "position_velocity": 1000,
+  "position_timeout": 60,
+  "homing_method": null,
+  "homing_offset": 0,
+  "homing_switch_speed": 200,
+  "homing_zero_speed": 100,
+  "homing_acceleration": 500,
+  "homing_timeout": 60
+}

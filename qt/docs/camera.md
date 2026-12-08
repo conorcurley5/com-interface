@@ -1,0 +1,156 @@
+# Basler USB camera
+
+The independent `rcom-camera` process owns the camera. Neither the Qt console nor
+the motion service imports the vendor SDK. A single camera is selected on first
+connection; multiple cameras require selection in Settings. Selection is retained
+by serial number. Unplugged cameras are retried without substituting another serial.
+
+## One-time Pi installation
+
+These commands target the existing **64-bit Raspberry Pi OS** installation with
+`/opt/rcom/.venv-os` and OS-supplied Qt. Connect the camera to USB 3 with a suitable
+cable and verify the exact model's power requirements. Sync the updated `qt/`
+source to staging, then update the application before enabling the camera service:
+
+```sh
+sudo rcom-update
+sudo /opt/rcom/.venv-os/bin/python -m pip install '/opt/rcom[camera]'
+sudo install -m 0644 /opt/rcom/deploy/90-rcom-basler-usb.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules
+sudo install -m 0644 /opt/rcom/deploy/rcom-camera.service /etc/systemd/system/
+sudo install -d /etc/systemd/system/rcom-console.service.d
+sudo install -m 0644 /opt/rcom/deploy/rcom-camera-console.conf \
+  /etc/systemd/system/rcom-console.service.d/camera.conf
+sudo systemctl daemon-reload
+sudo systemctl enable --now rcom-camera.service
+sudo systemctl restart rcom-console.service
+```
+
+Unplug/replug the camera after installing the USB rule. The process runs as `rcom`,
+with USB access granted to that group. Its runtime directory and socket are
+independent of motion control. It continues acquiring across console restarts.
+The camera extra does not install pip Qt over the working distribution Qt build.
+
+This implementation pins **pypylon 4.2.0**, using its GenApi API; changing the pin
+requires compatibility checks. The wheel includes the pylon runtime. The full
+pylon Viewer is optional. See [Basler pypylon](https://github.com/basler/pypylon),
+[Linux installation](https://docs.baslerweb.com/software-installation-%28linux%29)
+and [USB troubleshooting](https://docs.baslerweb.com/knowledge/usb-30-error-failed-to-submit-transfer-status%3D0xe2100001-on-linux).
+USB memory tuning is model/load dependent and is not changed automatically.
+
+The supplied camera unit explicitly uses `.venv-os`. An installation using only
+`.venv` must install the camera extra there and override the unit's ExecStart.
+The updater checks dependencies in the selected console environment. Subsequent
+`rcom-update` runs stop/restart an installed camera unit and check its process.
+The updater continues using `--no-deps`; dependency/unit changes require deliberate
+installation. An absent camera does not block updates. Process health does not
+prove successful USB acquisition.
+
+## Live view and settings
+
+On Control, select **Camera** in the instrument panel. Enlarge/Reduce changes the
+image area while keeping Stop motion in the header. The fullscreen icon in the
+image's upper-right corner fills the display edge to edge with the camera image;
+tap the exit icon there to return. Fullscreen preserves image proportions and
+crops any excess at the edges rather than adding black bars. Camera controls,
+including Stop motion, are overlaid on the image. The normal panel fits the whole
+image. The current frame stays visible while the next frame loads asynchronously.
+Fullscreen uses a window-sized view of the same camera stream. Only the visible
+view loads images; switching views does not restart camera capture. The display remains awake while fullscreen is open. Acquisition continues when
+other pages are open; RGB conversion stops while preview is hidden after the
+initial image. The preview defaults to at most 640 × 400 RGB and targets up to 10 FPS.
+Settings → Instrument → Camera lets you enter custom maximum preview width and
+height (1–4096 pixels each). The image fits within those bounds, keeps the sensor's
+aspect ratio and is never upscaled. For example, 1280 × 1280 produces a 1280 × 1280
+preview from a square sensor of at least that size. Values apply to the next image
+without stopping acquisition and persist across service restarts, separately for
+real and simulated cameras. Larger previews increase processing and memory use.
+Sensor resolution, trigger timing and full-resolution snapshots are unaffected.
+The GUI requests one image at a time, after receiving the previous image, so
+frames cannot accumulate behind a slow display. Actual performance depends on
+the Pi, camera and USB link. Sensor acquisition settings remain independent.
+Acquisition FPS measures frames retrieved by the app, not nominal sensor FPS.
+
+Snapshot saves the latest retained **full-resolution TIFF** using pylon, retaining
+its original pixel format/bit depth where supported by its TIFF writer. Files
+appear in Storage → Images. JSON sidecars contain serial/model, image size,
+camera timestamp/block ID, host capture time and frame age. Snapshot saves the
+retained image rather than triggering a new exposure. The preview labels stale
+images while waiting for triggers. Reconnect clears the previous camera's image.
+
+Settings → Camera offers Connection, Image, Acquisition, Trigger & I/O, Profiles
+and Advanced. Everyday pages select related features by name; Advanced searches
+the complete exposed feature tree, including device transport, stream grabber and
+acquisition maps. Names, descriptions, types, choices, units, ranges/increments
+and access permissions come from the connected camera. Selectors refresh dependent
+features. Auto functions may lock manual controls. Settings are read when opening
+Camera settings, applying a change or pressing Refresh; the full feature tree is
+not polled during live acquisition. Use Refresh to inspect changes made by auto
+functions. Feature-read errors are reported without disconnecting the camera.
+Acquisition lifecycle and device reset commands use dedicated controls.
+
+Changes apply immediately and are read back; they are not automatically saved to
+a startup profile. Stop acquisition before changing locked features, or enable
+**Stop and restart acquisition when applying changes**. That option asks before
+interrupting capture. Backend validation runs again after stopping acquisition.
+
+## Profiles
+
+Profiles are isolated by camera serial and simulation mode below
+`/var/lib/rcom/camera/`. Save settings, select the profile, then choose Use at
+startup to restore it after reconnection. Clear startup profile disables restore.
+Failed loads leave acquisition stopped and readable settings visible. A bad startup
+profile leaves the camera connected so you can correct it. Persistence covers the
+camera's streamable node-map features; transport/stream tuning and commands are
+not replayed automatically. Check compatibility after camera firmware changes.
+
+Export writes a JSON package to Storage → Diagnostics → camera-profiles. Copy
+that file to USB using Storage. To import, copy an exported file back there,
+press Refresh, select it under Profiles and press Import selected file. Import
+stores the profile; Load applies it. Serial/model/simulation identity must match.
+
+## Triggering
+
+The UI exposes the camera's trigger selectors, sources, edges, delays, lines and
+software-trigger command. Waiting for image / trigger is a normal state. Start
+acquisition before executing a software trigger with the corresponding mode/source.
+
+Precise spindle/strobe timing belongs to the ESP32 and camera electrical I/O.
+This implementation does not add ESP32 trigger/strobe firmware or automatically
+coordinate lighting. Verify model-specific I/O levels, shutter behaviour and
+trigger rates before wiring those signals. Recording and lossless image-sequence
+capture remain separate features.
+
+## Development and validation
+
+Simulation needs neither Qt nor pylon for acquisition. It is visibly labelled,
+uses separate settings/profiles and writes to simulation-images, never real Images:
+
+```sh
+PYTHONPATH=qt python3 -m rcom.camera_daemon --simulate
+```
+
+Launch the console alongside the usual simulated motion service. Defaults use
+same-account sockets. Override with RCOM_CAMERA_SOCKET or --camera-socket on the
+console and --socket on the camera daemon. The binary frame socket adds .frames.
+Sockets have mode 0600 and are not exposed over the network. The frame channel
+accepts a `next` line and returns one JSON header followed by exactly `length`
+RGB bytes. An `unchanged: true` header carries no new pixels. At most one request
+is outstanding in the GUI. Control heartbeats carry only small status fields;
+feature data is subscribed to separately while Camera settings is visible.
+
+```sh
+PYTHONPATH=qt python3 -m unittest discover -s qt/tests -p 'test_*.py'
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+  PYTHONPATH=qt python3 qt/tests/qml_smoke.py
+```
+
+On the Pi check discovery as rcom, continuous images, exposure, ROI increments,
+pixel formats, software/hardware triggers, no-trigger waiting, unplug/replug,
+profile restore, original-pixel TIFF snapshots, console restart while acquiring
+and simultaneous motion/touchscreen use. Benchmark CPU, memory, USB errors and
+FPS at intended settings. Check logs with:
+
+```sh
+sudo journalctl -u rcom-camera -u rcom-console -n 100 --no-pager
+```

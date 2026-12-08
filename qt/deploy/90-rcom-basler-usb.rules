@@ -1,0 +1,2 @@
+# Basler USB devices. Permit the instrument service account through its own group.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2676", GROUP="rcom", MODE="0660"

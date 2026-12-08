@@ -1,0 +1,2 @@
+# Grant the instrument account access only to registered backlight brightness.
+ACTION=="add", SUBSYSTEM=="backlight", RUN+="/bin/chgrp rcom /sys%p/brightness", RUN+="/bin/chmod g+w /sys%p/brightness"

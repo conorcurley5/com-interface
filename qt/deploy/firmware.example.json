@@ -1,0 +1,6 @@
+{
+  "repository": "https://github.com/conorcurley5/rcom-device.git",
+  "branch": "main",
+  "environment": "esp32-s3-devkitc-1",
+  "project": "."
+}

@@ -1,0 +1,170 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import "components"
+
+Panel {
+    id: root
+    required property var control
+    property string category: "connection"
+    property var draft: ({})
+    property bool dirty: false
+    property bool saving: false
+    readonly property string saveBlockedReason: {
+        if(!backend.serviceConnected) return "Connect to the control service to save settings."
+        if(saving || control.data.configSaving) return "Saving instrument settings…"
+        if(!control.data.configWritable) return "Instrument settings storage is unavailable."
+        if(control.data.stopping) return "Waiting for the motor to stop and zero speed to be verified."
+        if(control.available && Math.abs(control.status.velocityActual || 0)>1)
+            return "Stop the motor before saving instrument settings. Actual speed: "+control.status.velocityActual+"."
+        if(control.data.busy || control.status.busy) return "Wait for the current instrument operation to finish before saving."
+        return ""
+    }
+    property int revision: control.data.configRevision || 0
+    property var serial: control.serialSettings
+    property var availablePorts: []
+    function syncPorts() {
+        if(JSON.stringify(serial.ports || [])!==JSON.stringify(availablePorts)) availablePorts=serial.ports || []
+    }
+    onSerialChanged: syncPorts()
+    property var portOptions: {
+        var ports=availablePorts.slice()
+        var current=draft.port || ""
+        if(current && !ports.some(function(port){return port.path===current || port.aliases.indexOf(current)>=0}))
+            ports.unshift({path:current,aliases:[current],label:"Unavailable · "+current,unavailable:true})
+        return ports
+    }
+    property var fields: [
+        {key:"port",label:"Serial port",group:"Connection"},
+        {key:"baud",label:"Serial baud rate",group:"Connection",low:1,high:2147483647},
+        {key:"max_speed",label:"Maximum speed",group:"Motion",low:1,high:32768},
+        {key:"acceleration",label:"Acceleration",group:"Motion",low:1,high:2147483647},
+        {key:"deceleration",label:"Deceleration",group:"Motion",low:1,high:2147483647},
+        {key:"quick_stop_deceleration",label:"Quick stop deceleration",group:"Motion",low:1,high:2147483647},
+        {key:"min_position",label:"Minimum position",group:"Position",low:-2147483648,high:2147483647},
+        {key:"max_position",label:"Maximum position",group:"Position",low:-2147483648,high:2147483647},
+        {key:"position_velocity",label:"Positioning speed",group:"Position",low:1,high:32768},
+        {key:"position_timeout",label:"Position timeout (seconds)",group:"Position",low:1,high:600},
+        {key:"homing_method",label:"Homing method",group:"Homing",low:-128,high:127,nullable:true},
+        {key:"homing_offset",label:"Homing offset",group:"Homing",low:-2147483648,high:2147483647},
+        {key:"homing_switch_speed",label:"Switch search speed",group:"Homing",low:1,high:2147483647},
+        {key:"homing_zero_speed",label:"Zero search speed",group:"Homing",low:1,high:2147483647},
+        {key:"homing_acceleration",label:"Homing acceleration",group:"Homing",low:1,high:2147483647},
+        {key:"homing_timeout",label:"Homing timeout (seconds)",group:"Homing",low:1,high:600}
+    ]
+    function reset() {
+        var copy=JSON.parse(JSON.stringify(control.config))
+        // Qt exposes Python None as undefined; JSON.stringify omits that field.
+        if(copy.homing_method===undefined) copy.homing_method=null
+        if(JSON.stringify(draft)!==JSON.stringify(copy)) draft=copy
+        dirty=false
+    }
+    function update(key,value) { var copy=JSON.parse(JSON.stringify(draft)); copy[key]=value; draft=copy; dirty=true }
+    Component.onCompleted: { reset(); syncPorts() }
+    onRevisionChanged: { reset(); saving=false }
+    Connections {
+        target: backend
+        function onChanged() {
+            if(!root.dirty && !root.saving) root.reset()
+            if(root.saving && !root.control.data.configSaving) root.saving=false
+        }
+        function onMessage(text,error) { if(error) root.saving=false }
+    }
+    Component {
+        id: serialSelector
+        ColumnLayout {
+            spacing: 5
+            RowLayout {
+                Layout.fillWidth: true; spacing: 10
+                ComboBox {
+                    id: portChoice; objectName: "serialPortChoice"
+                    Layout.fillWidth: true; implicitHeight: 52
+                    model: root.portOptions; textRole: "label"
+                    currentIndex: root.portOptions.findIndex(function(port){return port.path===root.draft.port || port.aliases.indexOf(root.draft.port)>=0})
+                    enabled: backend.serviceConnected && !root.saving && !control.data.configSaving && root.availablePorts.length>0
+                    onActivated: root.update("port",root.portOptions[currentIndex].path)
+                    contentItem: Text { text: portChoice.currentText || "No serial ports detected"; color: Theme.text; font.pixelSize: 15; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight; leftPadding: 12; rightPadding: 28 }
+                    background: Rectangle { radius: 9; color: Theme.background; border.color: portChoice.activeFocus ? Theme.accent : Theme.line }
+                    delegate: ItemDelegate {
+                        id: portOption
+                        required property var modelData
+                        required property int index
+                        objectName: "serialPortOption"+index
+                        width: portChoice.width; height: 58; enabled: !Boolean(modelData.unavailable)
+                        contentItem: Text { text: portOption.modelData.label; color: portOption.enabled ? Theme.text : Theme.muted; font.pixelSize: 15; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
+                        background: Rectangle { color: portOption.highlighted ? Theme.accentSurface : Theme.surface }
+                    }
+                    popup: Popup {
+                        y: portChoice.height+4; width: portChoice.width; implicitHeight: Math.min(260,contentItem.implicitHeight+12); padding: 6
+                        background: Rectangle { color: Theme.surface; border.color: Theme.line; radius: 9 }
+                        contentItem: ListView { clip: true; implicitHeight: contentHeight; model: portChoice.delegateModel; currentIndex: portChoice.highlightedIndex; ScrollBar.vertical: ScrollBar { } }
+                    }
+                }
+                ActionButton { objectName: "serialRefreshButton"; text: root.serial.busy ? "Scanning…" : "Refresh"; implicitHeight: 52; enabled: backend.serviceConnected && !root.serial.busy; onClicked: control.send("serial_refresh") }
+            }
+            Text { text: root.serial.reason || String(root.draft.port || ""); color: root.serial.reason ? Theme.amber : Theme.muted; font.pixelSize: 11; elide: Text.ElideMiddle; Layout.fillWidth: true }
+        }
+    }
+    ColumnLayout {
+        anchors.fill: parent; anchors.margins: 20; spacing: 12
+        Text {
+            text: ({connection:"Select the controller serial port and baud rate.",motion:"Speed and acceleration limits in drive units.",position:"Absolute position limits, profile speed and timeout.",homing:"Homing method, offset and search settings."})[root.category]
+            color: Theme.muted; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true
+        }
+        Flickable {
+            Layout.fillWidth: true; Layout.fillHeight: true; clip: true
+            contentHeight: settingsRows.implicitHeight
+            ScrollBar.vertical: ScrollBar { }
+            ColumnLayout {
+                id: settingsRows; width: parent.width; spacing: 8
+                Repeater {
+                    model: root.fields.filter(function(field){return field.group.toLowerCase()===root.category})
+                    ColumnLayout {
+                        required property var modelData
+                        required property int index
+                        Layout.fillWidth: true; spacing: 8
+                        RowLayout {
+                            Layout.fillWidth: true; spacing: 16
+                            Text { text: modelData.label; color: Theme.text; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.preferredWidth: root.width<720 ? 180 : 240 }
+                            Loader {
+                                Layout.fillWidth: true; visible: modelData.key==="port"; active: visible
+                                sourceComponent: serialSelector
+                            }
+                            TouchField {
+                                objectName: "configField_"+modelData.key
+                                visible: modelData.key!=="port"
+                                Layout.fillWidth: true; implicitHeight: 52; valuePixelSize: 20
+                                value: root.draft[modelData.key]===null ? "Not commissioned" : String(root.draft[modelData.key]===undefined ? "—" : root.draft[modelData.key])
+                                enabled: backend.serviceConnected && !root.saving && !control.data.configSaving
+                                onClicked: {
+                                    var field=modelData
+                                    control.number(field.label,root.draft[field.key]===null ? 0 : root.draft[field.key],field.low,field.high,true,function(value){root.update(field.key,value)})
+                                }
+                            }
+                            ActionButton {
+                                visible: Boolean(modelData.nullable); text: "Clear"; implicitHeight: 52
+                                enabled: !root.saving && !control.data.configSaving
+                                onClicked: root.update(modelData.key,null)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Text {
+            objectName: "configSaveHint"
+            text: root.saveBlockedReason || control.data.configError || "Saving requires connection recovery before the next move."
+            color: control.data.configError && !root.saveBlockedReason ? Theme.danger : root.dirty && root.saveBlockedReason ? Theme.amber : Theme.muted; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+        }
+        RowLayout {
+            Layout.fillWidth: true; spacing: 12
+            Text { text: root.dirty ? "Unsaved changes" : "Settings are up to date"; color: root.dirty ? Theme.amber : Theme.muted; Layout.fillWidth: true; font.pixelSize: 14 }
+            ActionButton { objectName: "configDiscardButton"; text: "Discard"; enabled: root.dirty && !root.saving && !control.data.configSaving; onClicked: root.reset() }
+            ActionButton {
+                objectName: "configSaveButton"; text: root.saving || control.data.configSaving ? "Saving…" : "Save instrument"; primary: true
+                enabled: root.dirty && !root.saveBlockedReason
+                onClicked: control.confirm("Apply instrument settings?", "Apply the edited connection, limits and homing settings? Recover the controller connection after saving.", "Apply settings", function(){root.saving=true; control.send("save_config",{config:root.draft})})
+            }
+        }
+    }
+}

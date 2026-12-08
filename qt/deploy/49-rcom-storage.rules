@@ -1,0 +1,18 @@
+// Mount/unmount USB filesystems for the dedicated instrument service account.
+polkit.addRule(function(action, subject) {
+    var allowed = [
+        "org.freedesktop.udisks2.filesystem-mount",
+        "org.freedesktop.udisks2.filesystem-mount-system",
+        "org.freedesktop.udisks2.filesystem-mount-other-seat",
+        "org.freedesktop.udisks2.filesystem-unmount-others"
+    ];
+    if (subject.user !== "rcom" || allowed.indexOf(action.id) === -1) return;
+    if (action.lookup("drive.removable.bus") === "usb") return polkit.Result.YES;
+    var device = action.lookup("device");
+    if (device && device.indexOf("/dev/") === 0) {
+        try {
+            var properties = polkit.spawn(["/usr/bin/udevadm", "info", "--query=property", "--name", device]);
+            if (/^ID_BUS=usb$/m.test(properties)) return polkit.Result.YES;
+        } catch (error) { }
+    }
+});

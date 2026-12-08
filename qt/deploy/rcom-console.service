@@ -1,0 +1,43 @@
+[Unit]
+Description=RCOM Qt Quick touchscreen console
+Wants=rcom-control.service
+After=rcom-control.service systemd-user-sessions.service
+Conflicts=getty@tty1.service
+StartLimitIntervalSec=60
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=rcom
+Group=rcom
+SupplementaryGroups=video render input
+WorkingDirectory=/opt/rcom
+Environment=PYTHONUNBUFFERED=1
+Environment=RCOM_SOCKET=/run/rcom/control.sock
+Environment=QT_QPA_PLATFORM=eglfs
+Environment=QT_QPA_EGLFS_INTEGRATION=eglfs_kms
+Environment=QT_QPA_EGLFS_HIDECURSOR=1
+Environment=QT_QUICK_CONTROLS_STYLE=Basic
+Environment=QT_FORCE_STDERR_LOGGING=1
+Environment=XDG_CACHE_HOME=/var/cache/rcom
+CacheDirectory=rcom
+ExecStart=/opt/rcom/.venv/bin/rcom-console --fullscreen
+Restart=always
+RestartSec=3
+TimeoutStopSec=5
+TTYPath=/dev/tty1
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+PAMName=login
+UtmpIdentifier=tty1
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

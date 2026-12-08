@@ -1,0 +1,349 @@
+#!/usr/bin/python3
+"""Update a systemd RCOM installation from a local, trusted source directory."""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import math
+import os
+from pathlib import Path
+import pwd
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+from email.parser import Parser
+from datetime import datetime, timezone
+
+
+CONTROL = "rcom-control.service"
+CONSOLE = "rcom-console.service"
+CAMERA = "rcom-camera.service"
+SERVICES = (CONTROL, CONSOLE)
+UPDATE_CONFIG = Path("/etc/rcom/update.json")
+UPDATE_STATUS = Path("/var/lib/rcom-updates/status.json")
+EXCLUDES = (".venv*", "__pycache__", "*.pyc", "*.egg-info", "build", "dist",
+            ".git", ".DS_Store", "config.json", "kms.json", "recipes", "simulation-recipes")
+
+
+class UpdateError(RuntimeError):
+    pass
+
+
+def run(*args, capture=False):
+    return subprocess.run([str(arg) for arg in args], check=True,
+                          stdout=subprocess.PIPE if capture else None,
+                          text=True)
+
+
+def default_source():
+    # sudo changes HOME to /root; the staging directory belongs to its caller.
+    caller = os.environ.get("SUDO_USER")
+    home = Path(pwd.getpwnam(caller).pw_dir) if caller else Path.home()
+    return home / "rcom"
+
+
+def service_state(service):
+    loaded = run("systemctl", "show", "--property=LoadState", "--value", service,
+                 capture=True).stdout.strip()
+    if loaded != "loaded":
+        raise UpdateError(f"{service} is not installed (LoadState={loaded!r})")
+    return run("systemctl", "show", "--property=ActiveState", "--value", service,
+               capture=True).stdout.strip()
+
+
+def read_snapshot(path):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(3)
+        client.connect(str(path))
+        data = bytearray()
+        deadline = time.monotonic() + 3
+        while b"\n" not in data:
+            client.settimeout(max(0.001, deadline - time.monotonic()))
+            chunk = client.recv(65536)
+            if not chunk:
+                raise UpdateError("Control service closed the socket without a snapshot")
+            data.extend(chunk)
+            if len(data) > 1024 * 1024 or time.monotonic() > deadline:
+                raise UpdateError("Control snapshot is too large or timed out")
+    snapshot = json.loads(data.split(b"\n", 1)[0])
+    if not isinstance(snapshot, dict) or snapshot.get("type") != "snapshot":
+        raise UpdateError("Invalid control snapshot")
+    return snapshot
+
+
+def require_idle(snapshot):
+    if snapshot.get("maintenance"):
+        raise UpdateError("Finish the module firmware update before updating RCOM")
+    status = snapshot.get("status")
+    recipe = snapshot.get("run")
+    if not isinstance(status, dict) or not isinstance(recipe, dict):
+        raise UpdateError("Control snapshot has no instrument/recipe state")
+    if (snapshot.get("busy") is not False or snapshot.get("stopping") is not False
+            or recipe.get("state") not in {"idle", "completed", "cancelled", "interrupted", "faulted"}
+            or status.get("busy", False) is not False
+            or status.get("moving", False) is not False):
+        raise UpdateError("Instrument operation or recipe is active; stop it before updating")
+    velocity = status.get("velocityActual")
+    # Disconnected/uncommissioned instruments must still be updatable. Only a
+    # finite, numeric velocity is evidence of reported motion.
+    if type(velocity) in (int, float) and math.isfinite(velocity) and abs(velocity) > 1:
+        raise UpdateError(f"Instrument reports motion ({velocity}); stop it before updating")
+
+
+def check_instrument(socket_path):
+    states = {service: service_state(service) for service in SERVICES}
+    if any(state not in {"active", "inactive", "failed"} for state in states.values()):
+        raise UpdateError(f"Services are changing state; retry once stable: {states}")
+    if states[CONTROL] == "active":
+        require_idle(read_snapshot(socket_path))
+    elif socket_path.exists():
+        raise UpdateError(f"{socket_path} exists while control is stopped; check for a manual process")
+    else:
+        print("Control is stopped; the operator must have confirmed physical standstill.", flush=True)
+
+
+def validate_config(python, source, config):
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); "
+            "from rcom.config import Config; Config.load(sys.argv[2])")
+    run(python, "-I", "-c", code, source, config)
+
+
+def build_wheel(python, source, wheels):
+    run(python, "-m", "pip", "wheel", "--no-deps", "--wheel-dir", wheels, source)
+    built = list(wheels.glob("*.whl"))
+    if len(built) != 1:
+        raise UpdateError("Expected exactly one application wheel")
+    with zipfile.ZipFile(built[0]) as archive:
+        metadata = [name for name in archive.namelist() if name.endswith(".dist-info/METADATA")]
+        if len(metadata) != 1 or Parser().parsestr(archive.read(metadata[0]).decode())["Name"] != "rcom-control":
+            raise UpdateError("Staging directory did not build the rcom-control package")
+    return built[0]
+
+
+def copy_source(source, destination):
+    exclusions = [arg for pattern in EXCLUDES for arg in ("--exclude", pattern)]
+    run("rsync", "-a", *exclusions, str(source) + "/", str(destination) + "/")
+    # Remove obsolete modules, without deleting local files or environments at /opt/rcom.
+    run("rsync", "-a", "--delete", *exclusions, str(source / "rcom") + "/",
+        str(destination / "rcom") + "/")
+
+
+def camera_installed():
+    return run("systemctl", "show", "--property=LoadState", "--value", CAMERA,
+               capture=True).stdout.strip() == "loaded"
+
+
+def wait_healthy(socket_path, services=SERVICES):
+    deadline = time.monotonic() + 5
+    while True:
+        for service in services:
+            if service_state(service) != "active":
+                raise UpdateError(f"{service} did not stay active; inspect journalctl -u {service}")
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.5)
+    read_snapshot(socket_path)
+
+
+def deploy(source, destination, socket_path, config, progress=lambda message: None):
+    progress("Validating installation and instrument state…")
+    source, destination = source.resolve(), destination.resolve()
+    if not (source / "pyproject.toml").is_file() and (source / "qt" / "pyproject.toml").is_file():
+        source = source / "qt"
+    if source == destination or source in destination.parents or destination in source.parents:
+        raise UpdateError("Staging and installation directories must be separate")
+    for relative in ("pyproject.toml", "rcom/__init__.py", "rcom/config.py", "rcom/daemon.py", "rcom/gui.py"):
+        if not (source / relative).is_file():
+            raise UpdateError(f"Incomplete staging directory: missing {source / relative}")
+    python = destination / ".venv/bin/python"
+    if not python.is_file():
+        raise UpdateError(f"Control environment is missing: {python}")
+    environments = [python]
+    console_python = destination / ".venv-os/bin/python"
+    if (destination / ".venv-os").exists():
+        if not console_python.is_file():
+            raise UpdateError(f"Console environment is incomplete: {console_python}")
+        environments.append(console_python)
+    else:
+        console_python = python
+    if not config.is_file():
+        raise UpdateError(f"Installation configuration is missing: {config}")
+
+    services = (*SERVICES, CAMERA) if camera_installed() else SERVICES
+    if CAMERA in services:
+        # Dependencies are deliberately installed separately. Fail before stopping anything.
+        if service_state(CAMERA) not in {"active", "inactive", "failed"}:
+            raise UpdateError("Camera service is changing state; retry once stable")
+        run(console_python, "-I", "-c", "from pypylon import pylon; import numpy")
+
+    check_instrument(socket_path)
+    # Freeze a copy before building: later changes to staging cannot change the install.
+    with tempfile.TemporaryDirectory(prefix="rcom-update-") as temporary:
+        prepared = Path(temporary) / "source"
+        shutil.copytree(source, prepared, ignore=shutil.ignore_patterns(*EXCLUDES))
+        wheels = Path(temporary) / "wheels"
+        wheels.mkdir()
+        validate_config(python, prepared, config)
+        progress("Building update; RCOM is still running…")
+        print(f"Building RCOM from {source} (services remain running)...", flush=True)
+        wheel = build_wheel(python, prepared, wheels)
+        # A recipe may have started while the wheel was building.
+        check_instrument(socket_path)
+        try:
+            progress("Installing update; the display will restart…")
+            run("systemctl", "stop", CONSOLE)
+            # Recheck after disconnecting the main source of operator commands.
+            check_instrument(socket_path)
+            if CAMERA in services:
+                run("systemctl", "stop", CAMERA)
+            run("systemctl", "stop", CONTROL)
+            if any(service_state(service) not in {"inactive", "failed"} for service in services):
+                raise UpdateError("Services did not stop; application was not replaced")
+            copy_source(prepared, destination)
+            for environment in environments:
+                run(environment, "-m", "pip", "install", "--no-deps", "--no-index",
+                    "--force-reinstall", wheel)
+                run(environment, "-I", "-c", "import rcom.daemon")
+            run(console_python, "-I", "-c", "import rcom.gui")
+            if CAMERA in services:
+                run(console_python, "-I", "-c", "import rcom.camera_daemon")
+            run("systemctl", "reset-failed", *services)
+            progress("Restarting RCOM and checking services…")
+            run("systemctl", "start", *services)
+            wait_healthy(socket_path, services)
+        except BaseException:
+            # A failed stop can still have stopped one unit. Never start a partial install.
+            try:
+                run("systemctl", "stop", CONSOLE, *[service for service in services if service != CONSOLE])
+            except (OSError, subprocess.CalledProcessError) as exc:
+                print(f"WARNING: could not stop services: {exc}", file=sys.stderr)
+            print("Update failed after shutdown began. Services were requested to stop. "
+                  "Fix the error and rerun rcom-update; no automatic rollback was attempted.", file=sys.stderr)
+            raise
+    print("RCOM updated; installed services are active. Configuration, camera profiles and recipes preserved.", flush=True)
+
+
+def github_config(path=UPDATE_CONFIG):
+    metadata = path.stat()
+    if metadata.st_uid != 0 or metadata.st_mode & 0o022:
+        raise UpdateError("Update configuration must be owned by root and not writable by other users")
+    values = json.loads(path.read_text())
+    if not isinstance(values, dict) or set(values) != {"repository", "branch"}:
+        raise UpdateError("Update configuration requires repository and branch")
+    repository, branch = values["repository"], values["branch"]
+    if not isinstance(repository, str) or not re.fullmatch(
+            r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?", repository):
+        raise UpdateError("Use an HTTPS GitHub repository URL without credentials")
+    if not isinstance(branch, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", branch):
+        raise UpdateError("Invalid update branch")
+    run("git", "check-ref-format", "--branch", branch, capture=True)
+    return values
+
+
+def write_update_status(state, path=UPDATE_STATUS):
+    # This directory belongs to root, separately from the service's writable data.
+    path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(prefix=".status-", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w") as stream:
+            json.dump(state, stream)
+            stream.write("\n")
+            stream.flush()
+            os.fchmod(stream.fileno(), 0o644)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def deploy_github(config_path=UPDATE_CONFIG, status_path=UPDATE_STATUS):
+    state = {}
+    try:
+        previous = json.loads(status_path.read_text())
+        state["installedCommit"] = previous.get("installedCommit", "")
+    except (OSError, ValueError, AttributeError):
+        pass
+    state.update(phase="running", message="Preparing GitHub update…", error="",
+                 startedAt=datetime.now(timezone.utc).isoformat())
+
+    def progress(message):
+        state["message"] = message
+        write_update_status(state, status_path)
+        print(message, flush=True)
+
+    try:
+        progress(state["message"])
+        values = github_config(config_path)
+        state.update(values)
+        if shutil.which("git") is None:
+            raise UpdateError("Install git on the Raspberry Pi before updating from GitHub")
+        check_instrument(Path("/run/rcom/control.sock"))
+        progress("Downloading latest source from GitHub…")
+        # A fresh private checkout avoids modifying an operator's staging copy.
+        # No interactive authentication or credentials supplied by the UI.
+        with tempfile.TemporaryDirectory(prefix="rcom-github-") as temporary:
+            source = Path(temporary) / "repository"
+            environment = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+            subprocess.run(["git", "-c", "credential.interactive=false", "clone", "--depth", "1",
+                            "--single-branch", "--branch", values["branch"], "--",
+                            values["repository"], str(source)], check=True, env=environment,
+                           timeout=180)
+            state["targetCommit"] = run("git", "-C", source, "rev-parse", "HEAD", capture=True).stdout.strip()
+            deploy(source, Path("/opt/rcom"), Path("/run/rcom/control.sock"),
+                   Path("/etc/rcom/config.json"), progress=progress)
+        state.update(phase="completed", message="Update installed; RCOM restarted successfully.",
+                     installedCommit=state["targetCommit"], finishedAt=datetime.now(timezone.utc).isoformat())
+        write_update_status(state, status_path)
+    except BaseException as exc:
+        state.update(phase="failed", message="Software update failed.",
+                     error=str(exc)[:1000] or "Update interrupted",
+                     finishedAt=datetime.now(timezone.utc).isoformat())
+        write_update_status(state, status_path)
+        raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", nargs="?", type=Path,
+                        help="staging directory or repository root (default: sudo caller's ~/rcom)")
+    parser.add_argument("--github", action="store_true", help="fetch the repository configured in /etc/rcom/update.json")
+    args = parser.parse_args()
+    if args.github and args.source:
+        parser.error("--github cannot be combined with a staging directory")
+    if os.geteuid() != 0:
+        parser.exit(1, "Run with sudo: sudo rcom-update [staging-directory]\n")
+    try:
+        if sys.platform != "linux":
+            raise UpdateError("Run this updater on the Raspberry Pi, not the development computer")
+        for command in ("systemctl", "rsync"):
+            if shutil.which(command) is None:
+                raise UpdateError(f"Required command is missing: {command}")
+        def interrupted(signum, frame):
+            raise KeyboardInterrupt
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(signum, interrupted)
+        with open("/run/rcom-update.lock", "a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise UpdateError("Another rcom-update is already running")
+            if args.github:
+                deploy_github()
+            else:
+                deploy(args.source or default_source(), Path("/opt/rcom"),
+                       Path("/run/rcom/control.sock"), Path("/etc/rcom/config.json"))
+    except (UpdateError, OSError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
+        parser.exit(1, f"rcom-update: {exc}\n")
+    except KeyboardInterrupt:
+        parser.exit(130, "rcom-update: interrupted\n")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,118 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import "components"
+
+Item {
+    id: root
+    required property var control
+    property string section: "instrument"
+    property string expandedSection: "instrument"
+    property var selection: ({instrument:"connection",network:"wifi",display:"brightness",activity:"health",camera:"camera_connection"})
+    readonly property var sections: [
+        {key:"instrument",label:"Instrument",icon:"computer",items:[{key:"connection",label:"Connection"},{key:"motion",label:"Motion"},{key:"position",label:"Position"},{key:"homing",label:"Homing"},{key:"preview",label:"Camera"},{key:"software",label:"Software update"},{key:"firmware",label:"Module firmware"}]},
+        {key:"network",label:"Network",icon:"wifi",items:[{key:"wifi",label:"Wi-Fi"},{key:"network_status",label:"Connection status"}]},
+        {key:"display",label:"Display",icon:"monitor",items:[{key:"brightness",label:"Brightness"},{key:"idle",label:"Idle dimming"},{key:"screen",label:"Screen"}]},
+        {key:"activity",label:"Activity",icon:"heart",items:[{key:"health",label:"Drive health"},{key:"events",label:"Event log"}]},
+        {key:"camera",label:"Camera",icon:"camera",items:[{key:"camera_connection",label:"Connection"},{key:"camera_image",label:"Image"},{key:"camera_acquisition",label:"Acquisition"},{key:"camera_trigger",label:"Trigger & I/O"},{key:"camera_profiles",label:"Profiles"},{key:"camera_advanced",label:"Advanced"}]}
+    ]
+    readonly property int sectionIndex: sections.findIndex(function(s){return s.key===root.section})
+    readonly property var currentSection: sections[sectionIndex]
+    readonly property var currentItem: currentSection.items.filter(function(item){return item.key===root.selection[root.section]})[0]
+    function choose(section,key) {
+        var copy=Object.assign({},selection); copy[section]=key; selection=copy
+        root.section=section; expandedSection=section
+        if((section==="network" || section==="display") && backend.serviceConnected && !control.hostSettings.busy) control.send("settings_refresh")
+    }
+    RowLayout {
+        anchors.fill: parent; spacing: 0
+        Rectangle {
+            Layout.preferredWidth: 204; Layout.fillHeight: true; color: Theme.sidebar
+            Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Theme.line }
+            ColumnLayout {
+                anchors.fill: parent; anchors.topMargin: 24; anchors.leftMargin: 10; anchors.rightMargin: 10; anchors.bottomMargin: 12; spacing: 20
+                Text { text: "Settings"; color: Theme.text; font.pixelSize: 23; font.weight: Font.Medium; Layout.leftMargin: 12 }
+                Flickable {
+                    Layout.fillWidth: true; Layout.fillHeight: true; contentHeight: tree.implicitHeight; clip: true
+                    ScrollBar.vertical: ScrollBar { }
+                    ColumnLayout {
+                        id: tree; width: parent.width; spacing: 8
+                        Repeater {
+                            model: root.sections
+                            ColumnLayout {
+                                id: group
+                                required property var modelData
+                                Layout.fillWidth: true; spacing: 2
+                                Button {
+                                    id: sectionButton; objectName: "settingsSection_"+group.modelData.key
+                                    Layout.fillWidth: true; implicitHeight: 46; padding: 10
+                                    onClicked: {
+                                        if(root.expandedSection===group.modelData.key) root.expandedSection=""
+                                        else root.choose(group.modelData.key,root.selection[group.modelData.key])
+                                    }
+                                    background: Rectangle { radius: 8; color: sectionButton.down ? Theme.raised : "transparent" }
+                                    contentItem: RowLayout {
+                                        spacing: 9
+                                        NavIcon { name: group.modelData.icon; color: root.section===group.modelData.key ? Theme.accent : Theme.muted; Layout.preferredWidth: 19; Layout.preferredHeight: 19 }
+                                        Text { text: group.modelData.label; color: Theme.text; font.pixelSize: 15; Layout.fillWidth: true }
+                                        Text { text: "›"; rotation: root.expandedSection===group.modelData.key ? 90 : 0; color: Theme.muted; font.pixelSize: 22 }
+                                    }
+                                }
+                                Item {
+                                    Layout.fillWidth: true; implicitHeight: childrenList.implicitHeight
+                                    visible: root.expandedSection===group.modelData.key
+                                    Rectangle { x: 20; width: 1; height: parent.height-6; color: Theme.line }
+                                    ColumnLayout {
+                                        id: childrenList; anchors.left: parent.left; anchors.right: parent.right; anchors.leftMargin: 32; spacing: 2
+                                        Repeater {
+                                            model: group.modelData.items
+                                            Button {
+                                                id: childButton
+                                                required property var modelData
+                                                objectName: "settingsItem_"+modelData.key
+                                                Layout.fillWidth: true; implicitHeight: 42; leftPadding: 10; rightPadding: 6
+                                                property bool current: root.section===group.modelData.key && root.selection[group.modelData.key]===modelData.key
+                                                onClicked: root.choose(group.modelData.key,modelData.key)
+                                                background: Rectangle { radius: 7; color: childButton.current ? Theme.accentSurface : childButton.down ? Theme.raised : "transparent" }
+                                                contentItem: Text { text: childButton.modelData.label; color: childButton.current ? Theme.text : Theme.muted; font.pixelSize: 14; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Item {
+            Layout.fillWidth: true; Layout.fillHeight: true
+            ColumnLayout {
+                anchors.fill: parent; anchors.margins: 24; spacing: 18
+                ColumnLayout {
+                    spacing: 5
+                    Text { text: root.currentSection.label.toUpperCase(); color: Theme.muted; font.pixelSize: 11; font.letterSpacing: 1.4 }
+                    Text { objectName: "settingsPageTitle"; text: root.currentItem.label; color: Theme.text; font.pixelSize: 29; font.weight: Font.Medium }
+                }
+                StackLayout {
+                    Layout.fillWidth: true; Layout.fillHeight: true; currentIndex: root.sectionIndex
+                    StackLayout {
+                        currentIndex: root.selection.instrument==="firmware" ? 3 : root.selection.instrument==="software" ? 2 : root.selection.instrument==="preview" ? 1 : 0
+                        InstrumentSettings { control: root.control; category: ["preview","software","firmware"].indexOf(root.selection.instrument)>=0 ? "connection" : root.selection.instrument }
+                        CameraPreviewSettings { control: root.control }
+                        SoftwareUpdateSettings { control: root.control }
+                        FirmwareUpdateSettings { control: root.control }
+                    }
+                    StackLayout {
+                        currentIndex: root.selection.network==="wifi" ? 0 : 1
+                        NetworkSettings { control: root.control }
+                        NetworkStatusSettings { control: root.control }
+                    }
+                    DisplaySettings { control: root.control; section: root.selection.display }
+                    ActivitySettings { control: root.control; section: root.selection.activity }
+                    CameraSettings { control: root.control; category: root.selection.camera }
+                }
+            }
+        }
+    }
+}

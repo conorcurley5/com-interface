@@ -1,0 +1,462 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import tempfile
+import time
+from types import SimpleNamespace
+from unittest.mock import patch
+import unittest
+from dataclasses import replace
+from pathlib import Path
+
+from rcom.config import Config
+from rcom.controller import Controller
+from rcom.protocol import DeviceError, JsonLines, MAX_LINE, SerialDevice
+from rcom.recipes import RecipeStore, validate_recipe
+from rcom.simulator import SimulatedDevice
+
+
+class ProtocolTests(unittest.TestCase):
+    def test_fragmented_and_multiple_frames(self):
+        parser = JsonLines()
+        self.assertEqual(parser.feed(b'{"id":'), [])
+        self.assertEqual(parser.feed(b'1,"ok":true}\r\n{"type":"status"}\n'),
+                         [dict(id=1, ok=True), dict(type="status")])
+
+    def test_bad_json_and_entire_oversize_frame_are_discarded(self):
+        parser = JsonLines()
+        frames = parser.feed(b'x'*(MAX_LINE+1)+b'{"ok":true}\nnot json\n[]\n{"velocityActual":NaN}\n{"id":2}\n')
+        self.assertEqual(frames, [dict(id=2)])
+        self.assertLessEqual(len(parser.buffer), MAX_LINE)
+        self.assertEqual(parser.invalid_frames, 3)
+        self.assertEqual(parser.oversized_frames, 1)
+
+    def test_recipe_validation_rejects_nonfinite_out_of_range_and_path_injection(self):
+        config = Config()
+        for value in (float("nan"), float("inf"), 1501, True, "100", 1.2):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                validate_recipe(dict(name="Test", steps=[dict(kind="speed",value=value,duration=1)]), config)
+        with self.assertRaises(ValueError):
+            validate_recipe(dict(id="../../bad",name="Test",steps=[dict(kind="stop")]), config)
+        with self.assertRaises(ValueError):
+            Config(max_speed=32769)
+        with self.assertRaises(ValueError):
+            Config(position_timeout=0)
+
+    def test_atomic_recipe_roundtrip_and_corruption_is_reported(self):
+        with tempfile.TemporaryDirectory() as path:
+            store = RecipeStore(Path(path), Config())
+            saved = store.save(dict(name="Test",steps=[dict(kind="wait",duration=0.5)]))
+            self.assertEqual(store.get(saved["id"]), saved)
+            saved["name"] = "Updated"
+            store.save(saved)
+            (Path(path)/"broken.json").write_text("{")
+            self.assertEqual(store.list(), [saved])
+            self.assertEqual(len(store.warnings), 1)
+            self.assertEqual(list(Path(path).glob("*.tmp")), [])
+            store.delete(saved["id"])
+
+    def test_recipe_profiles_roundtrip_and_legacy_fields_stay_optional(self):
+        steps = [dict(kind="speed", value=-100, duration=1, acceleration=123, deceleration=456),
+                 dict(kind="position", value=50, acceleration=789, deceleration=2**31-1, position_velocity=1500),
+                 dict(kind="speed", value=100, duration=1), dict(kind="position", value=0)]
+        with tempfile.TemporaryDirectory() as path:
+            store = RecipeStore(Path(path), Config())
+            saved = store.save(dict(name="Profiles", steps=steps))
+            self.assertEqual(saved["steps"], steps)
+            self.assertEqual(store.get(saved["id"]), saved)
+            self.assertEqual(store.list(), [saved])
+
+    def test_recipe_profiles_reject_invalid_values(self):
+        for kind in ("speed", "position"):
+            fields = ("acceleration", "deceleration", "position_velocity") if kind == "position" else ("acceleration", "deceleration")
+            for field in fields:
+                high = Config().max_speed if field == "position_velocity" else 2**31-1
+                for value in (0, -1, True, None, "100", 1.5, float("nan"), float("inf"), high+1):
+                    with self.subTest(kind=kind, field=field, value=value), self.assertRaises(ValueError):
+                        step = dict(kind=kind, value=0, duration=1, **{field: value})
+                        validate_recipe(dict(name="Invalid profile", steps=[step]), Config())
+
+
+class ControllerTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.config = replace(Config(), homing_method=35)
+        self.controller = Controller(self.config, RecipeStore(Path(self.temp.name), self.config))
+        c = self.controller
+        c.device = SimulatedDevice(c.on_status,c.on_link)
+        self.calls = []
+        self.original = c.device.request
+
+        async def request(cmd, **kwargs):
+            self.calls.append((cmd, kwargs))
+            return await self.original(cmd, **kwargs)
+        c.device.request = request
+        self.device_task = asyncio.create_task(c.device.run())
+        await asyncio.sleep(0)
+        if c.operation:
+            await c.operation
+        await c.recover()
+        await c.enable()
+        await c.home()
+
+    async def asyncTearDown(self):
+        if self.controller.operation and not self.controller.operation.done():
+            self.controller.operation.cancel()
+            await asyncio.gather(self.controller.operation,return_exceptions=True)
+        self.device_task.cancel()
+        await asyncio.gather(self.device_task,return_exceptions=True)
+        self.temp.cleanup()
+
+    async def test_speed_limit_is_enforced_before_transmission(self):
+        count = len(self.calls)
+        with self.assertRaises(ValueError):
+            await self.controller.speed(1501)
+        self.assertEqual(len(self.calls),count)
+        await self.controller.speed(-100)
+        self.assertEqual(self.controller.device.state["targetVelocity"],-100)
+
+    async def test_position_waits_for_target_after_ack(self):
+        await self.controller.position(100)
+        names = [cmd for cmd,_ in self.calls]
+        self.assertLess(names.index("move_abs"),names.index("wait_target"))
+        self.assertTrue(self.controller.status["targetReached"])
+        self.assertEqual(self.controller.status["positionActual"],100)
+
+    async def test_recipe_runs_sequentially_and_finishes_stopped(self):
+        recipe = validate_recipe(dict(name="Sequence",steps=[dict(kind="speed",value=100,duration=0.1),
+            dict(kind="position",value=50),dict(kind="wait",duration=0.1),dict(kind="stop")]),self.config)
+        await self.controller.run_recipe(recipe)
+        self.assertEqual(self.controller.run["state"],"completed")
+        self.assertEqual(self.controller.run["step"],4)
+        self.assertEqual(self.controller.device.state["targetVelocity"],0)
+        self.assertLessEqual(abs(self.controller.status["velocityActual"]),1)
+
+    async def test_recipe_applies_profiles_for_consecutive_steps_and_legacy_defaults(self):
+        c = self.controller
+        recipe = validate_recipe(dict(name="Profiles", steps=[
+            dict(kind="speed", value=10, duration=0.1, acceleration=111, deceleration=222),
+            dict(kind="speed", value=-10, duration=0.1, acceleration=333, deceleration=444),
+            dict(kind="speed", value=0, duration=0.1),
+            dict(kind="position", value=10, acceleration=555, deceleration=666, position_velocity=100),
+            dict(kind="position", value=20, acceleration=777, deceleration=888, position_velocity=200),
+            dict(kind="position", value=0)]), self.config)
+        self.calls.clear()
+        await c.run_recipe(recipe)
+        velocity = [kw for cmd, kw in self.calls if cmd == "configure_velocity"]
+        position = [kw for cmd, kw in self.calls if cmd == "configure_position"]
+        self.assertEqual([(kw["acceleration"], kw["deceleration"]) for kw in velocity],
+                         [(111, 222), (333, 444), (self.config.acceleration, self.config.deceleration)])
+        self.assertTrue(all(kw["quickStopDeceleration"] == self.config.quick_stop_deceleration for kw in velocity))
+        self.assertEqual([(kw["profileAcceleration"], kw["profileDeceleration"], kw["profileVelocity"]) for kw in position],
+                         [(555, 666, 100), (777, 888, 200),
+                          (self.config.acceleration, self.config.deceleration, self.config.position_velocity)])
+        motion = [(cmd, kw) for cmd, kw in self.calls if cmd in ("configure_velocity", "set_velocity", "configure_position", "move_abs", "wait_target")]
+        self.assertEqual([cmd for cmd, _ in motion],
+                         ["configure_velocity", "set_velocity"]*3 + ["configure_position", "move_abs", "wait_target"]*3)
+        self.assertEqual(c.run["state"], "completed")
+        self.assertEqual(c.config, self.config)
+
+    async def test_manual_motion_restores_defaults_after_custom_recipe_profiles(self):
+        c = self.controller
+        for kind in ("speed", "position"):
+            with self.subTest(kind=kind):
+                step = dict(kind=kind, value=0, duration=0.1, acceleration=123, deceleration=456)
+                if kind == "position":
+                    step["position_velocity"] = 200
+                await c.run_recipe(validate_recipe(dict(name="Custom", steps=[step]), self.config))
+                self.calls.clear()
+                await (c.speed(0) if kind == "speed" else c.position(0))
+                command = "configure_velocity" if kind == "speed" else "configure_position"
+                settings = [kw for cmd, kw in self.calls if cmd == command]
+                self.assertEqual(len(settings), 1)
+                self.assertEqual(settings[0]["acceleration" if kind == "speed" else "profileAcceleration"], self.config.acceleration)
+                self.assertEqual(settings[0]["deceleration" if kind == "speed" else "profileDeceleration"], self.config.deceleration)
+                if kind == "position":
+                    self.assertEqual(settings[0]["profileVelocity"], self.config.position_velocity)
+
+    async def test_profiles_are_cached_only_until_changed_or_mode_switched(self):
+        c = self.controller
+        self.calls.clear()
+        await c.speed(0, acceleration=123, deceleration=456)
+        await c.speed(0, acceleration=123, deceleration=456)
+        await c.position(0, acceleration=123, deceleration=456, position_velocity=200)
+        await c.position(0, acceleration=123, deceleration=456, position_velocity=200)
+        await c.speed(0, acceleration=123, deceleration=456)
+        self.assertEqual([cmd for cmd, _ in self.calls if cmd.startswith("configure_")],
+                         ["configure_velocity", "configure_position", "configure_velocity"])
+
+    async def test_stop_cancels_recipe_without_later_commands(self):
+        c = self.controller
+        saved = c.store.save(dict(name="Long",steps=[dict(kind="wait",duration=30),dict(kind="position",value=999)]))
+        await c.dispatch(dict(action="run_recipe",recipeId=saved["id"]))
+        await asyncio.sleep(0.4)
+        await c.stop()
+        await asyncio.sleep(0.1)
+        self.assertEqual(c.run["state"],"cancelled")
+        self.assertFalse(any(cmd=="move_abs" and kw.get("position")==999 for cmd,kw in self.calls))
+
+    async def test_disconnect_requires_explicit_recovery_and_clears_telemetry(self):
+        c = self.controller
+        c.on_link(False,"Cable removed")
+        self.assertFalse(c.ready())
+        self.assertEqual(c.status,{})
+        with self.assertRaises(DeviceError):
+            await c.speed(100)
+        c.on_link(True,"Reconnected")
+        await c.operation
+        self.assertTrue(c.recovery_required)
+        self.assertFalse(c.ready())
+
+    async def test_fault_and_invalid_telemetry_block_motion(self):
+        c = self.controller
+        c.on_status(dict(c.status,fault=True))
+        self.assertFalse(c.ready())
+        with self.assertRaises(DeviceError):
+            c.on_status(dict(enabled="true"))
+
+    async def test_recipe_failure_latches_recovery_and_stops(self):
+        c = self.controller
+        c.device.state["homed"] = False
+        await c.fresh_status()
+        await c.dispatch(dict(action="speed",value=100))
+        await c.operation
+        self.assertTrue(c.recovery_required)
+        self.assertTrue(c.error)
+        self.assertEqual(c.device.state["targetVelocity"],0)
+
+    async def test_duplicate_operation_is_rejected(self):
+        c = self.controller
+        c.operation = asyncio.create_task(asyncio.sleep(30))
+        with self.assertRaises(DeviceError):
+            await c.dispatch(dict(action="enable"))
+
+
+class TransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_telemetry_timeout_logs_rx_and_pump_diagnostics(self):
+        for failure in ("silent", "unreadable", "other_json", "delayed_pump"):
+            with self.subTest(failure=failure):
+                clock=[100.0]
+                instances=[]
+                statuses=[]
+                failures=[]
+
+                class FakeSerial:
+                    def __init__(self, *args, **kwargs):
+                        self.rx=bytearray()
+                        self.polls=0
+                        self.closed=False
+                        instances.append(self)
+
+                    def reset_input_buffer(self):
+                        self.rx.clear()
+
+                    def close(self):
+                        self.closed=True
+
+                    def write(self, data):
+                        payload=json.loads(data)
+                        if payload["cmd"]=="get_status":
+                            self.polls+=1
+                            if self.polls==1:
+                                self.rx.extend(b'{"type":"status","ok":true}\n')
+                            elif failure=="unreadable":
+                                self.rx.extend(b'not-json\n')
+                            elif failure=="other_json":
+                                self.rx.extend(b'{"type":"pong","ok":true}\n')
+                        return len(data)
+
+                    def read(self, count):
+                        # Advance only the transport's clock, leaving asyncio's
+                        # scheduler untouched. Simulate a delayed pump separately.
+                        clock[0]+=1.0 if failure=="delayed_pump" else 0.1
+                        data=bytes(self.rx[:count])
+                        del self.rx[:count]
+                        return data
+
+                def link(online, reason):
+                    if "telemetry timed out" in reason:
+                        failures.append(reason)
+                        device._stop=True
+
+                device=SerialDevice("fixture",115200,statuses.append,link)
+                with patch.dict("sys.modules",serial=SimpleNamespace(Serial=FakeSerial,SerialException=OSError)), \
+                     patch("rcom.protocol.time", SimpleNamespace(monotonic=lambda: clock[0])), \
+                     self.assertLogs("rcom.protocol", level="WARNING") as logs:
+                    await asyncio.wait_for(device.run(), 3)
+                self.assertEqual(len(failures), 1)
+                self.assertEqual(len(statuses), 1)
+                self.assertTrue(instances[0].closed)
+                diagnostic=next(line for line in logs.output if "Serial telemetry timeout" in line)
+                fields=dict(item.split("=",1) for item in diagnostic.split() if "=" in item)
+                self.assertGreater(float(fields["status_age"].rstrip("s")), 3)
+                self.assertGreater(int(fields["polls_since_status"]), 0)
+                if failure in ("silent", "delayed_pump"):
+                    self.assertEqual(fields["bytes_since_status"], "0")
+                    self.assertEqual(fields["json_frames_since_status"], "0")
+                elif failure=="unreadable":
+                    self.assertGreater(int(fields["bytes_since_status"]), 0)
+                    self.assertGreater(int(fields["invalid_frames_since_status"]), 0)
+                else:
+                    self.assertGreater(int(fields["json_frames_since_status"]), 0)
+                    self.assertEqual(fields["invalid_frames_since_status"], "0")
+                if failure=="delayed_pump":
+                    self.assertGreaterEqual(float(fields["max_pump_gap"].rstrip("s")), 1)
+
+    async def test_serial_pump_correlates_replies_and_reconnects_without_replay(self):
+        instances=[]
+        links=[]
+        statuses=[]
+        sent=[]
+
+        class FakeSerial:
+            def __init__(self, *args, **kwargs):
+                self.rx=bytearray()
+                self.fail=False
+                self.closed=False
+                instances.append(self)
+
+            def reset_input_buffer(self):
+                self.rx.clear()
+
+            def close(self):
+                self.closed=True
+
+            def write(self, data):
+                payload=json.loads(data)
+                sent.append(payload)
+                response=dict(id=payload["id"],ok=True)
+                if payload["cmd"]=="get_status":
+                    response.update(type="status",enabled=False,homed=False,fault=False,velocityActual=0)
+                self.rx.extend((json.dumps(response)+"\n").encode())
+                return len(data)
+
+            def read(self, count):
+                if self.fail:
+                    raise OSError("Unplugged")
+                data=bytes(self.rx[:count])
+                del self.rx[:count]
+                return data
+
+        device=SerialDevice("fixture",115200,statuses.append,lambda *args: links.append(args))
+        async def until(predicate):
+            for _ in range(150):
+                if predicate():
+                    return
+                await asyncio.sleep(0.01)
+            self.fail("Serial test condition timed out")
+
+        with patch.dict("sys.modules",serial=SimpleNamespace(Serial=FakeSerial,SerialException=OSError)):
+            task=asyncio.create_task(device.run())
+            try:
+                await until(lambda: device.online)
+                self.assertTrue(instances[0].dtr)
+                reply=await device.request("set_velocity",value=100,timeout=1)
+                self.assertTrue(reply["ok"])
+                self.assertEqual(reply["id"],1)
+                self.assertTrue(statuses)
+                instances[0].fail=True
+                await until(lambda: instances[0].closed)
+                self.assertFalse(device.online)
+                await until(lambda: len(instances)>1 and device.online)
+                self.assertEqual(sum(p["cmd"]=="set_velocity" for p in sent),1)
+                self.assertTrue(any(not online and "Unplugged" in reason for online,reason in links))
+            finally:
+                task.cancel()
+                await asyncio.gather(task,return_exceptions=True)
+
+    async def test_partial_write_loses_link(self):
+        device=SerialDevice("fixture",115200,lambda _:None,lambda *_:None)
+        device.online=True
+        device.serial=SimpleNamespace(write=lambda _:2,close=lambda:None)
+        with self.assertRaisesRegex(DeviceError,"Incomplete serial write"):
+            await device.request("move_abs",position=100)
+        self.assertFalse(device.online)
+        self.assertEqual(device.pending,{})
+
+    async def test_request_failure_reconnects_live_serial_pump_without_replay(self):
+        for failure in ("timeout", "partial_write"):
+            with self.subTest(failure=failure):
+                instances=[]
+                sent=[]
+
+                class FakeSerial:
+                    def __init__(self, *args, **kwargs):
+                        self.rx=bytearray()
+                        self.closed=False
+                        instances.append(self)
+
+                    def reset_input_buffer(self):
+                        self.rx.clear()
+
+                    def close(self):
+                        self.closed=True
+
+                    def write(self, data):
+                        payload=json.loads(data)
+                        sent.append(payload)
+                        if payload["cmd"]=="move_abs":
+                            # Leave the command unacknowledged, or fail its write.
+                            return 2 if failure=="partial_write" else len(data)
+                        response=dict(id=payload["id"],ok=True)
+                        if payload["cmd"]=="get_status":
+                            response.update(type="status",enabled=False,homed=False,fault=False)
+                        self.rx.extend((json.dumps(response)+"\n").encode())
+                        return len(data)
+
+                    def read(self, count):
+                        data=bytes(self.rx[:count])
+                        del self.rx[:count]
+                        return data
+
+                device=SerialDevice("fixture",115200,lambda _:None,lambda *_:None)
+                with patch.dict("sys.modules",serial=SimpleNamespace(Serial=FakeSerial,SerialException=OSError)):
+                    task=asyncio.create_task(device.run())
+                    async def until(predicate):
+                        for _ in range(150):
+                            if task.done():
+                                task.result()  # Surface a crashed pump instead of waiting.
+                                self.fail("Serial pump exited")
+                            if predicate():
+                                return
+                            await asyncio.sleep(0.01)
+                        self.fail("Serial reconnect condition timed out")
+                    try:
+                        await until(lambda: device.online)
+                        with self.assertRaises(DeviceError):
+                            await device.request("move_abs",position=100,timeout=0.05)
+                        self.assertTrue(instances[0].closed)
+                        self.assertFalse(device.online)
+                        await until(lambda: len(instances)>1 and device.online)
+                        self.assertEqual(sum(p["cmd"]=="move_abs" for p in sent),1)
+                        self.assertTrue((await device.request("ping",timeout=1))["ok"])
+                    finally:
+                        task.cancel()
+                        await asyncio.gather(task,return_exceptions=True)
+
+    async def test_timeout_is_not_retried_and_loses_link(self):
+        changes=[]
+        device=SerialDevice("test",115200,lambda _: None,lambda *args: changes.append(args))
+        device.online=True
+        sent=[]
+        device.write=sent.append
+        with self.assertRaisesRegex(DeviceError,"will not be retried"):
+            await device.request("move_abs",position=100,timeout=0.01)
+        self.assertEqual(len(sent),1)
+        self.assertFalse(device.online)
+        self.assertEqual(device.pending,{})
+
+    async def test_priority_stop_bypasses_ordinary_request_lock(self):
+        device=SerialDevice("test",115200,lambda _: None,lambda *_: None)
+        device.online=True
+        def write(payload):
+            future=device.pending[payload["id"]]
+            future.set_result(dict(ok=True))
+        device.write=write
+        async with device.lock:
+            await asyncio.wait_for(device.request("stop",priority=True),0.1)
+
+
+if __name__ == "__main__":
+    unittest.main()

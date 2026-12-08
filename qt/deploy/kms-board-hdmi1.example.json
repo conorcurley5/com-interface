@@ -1,0 +1,15 @@
+{
+  "device": "/dev/dri/card1",
+  "hwcursor": false,
+  "outputs": [
+    {
+      "name": "HDMI1",
+      "mode": "off"
+    },
+    {
+      "name": "HDMI2",
+      "mode": "1280x800",
+      "primary": true
+    }
+  ]
+}

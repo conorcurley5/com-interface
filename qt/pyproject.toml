@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rcom-control"
+version = "0.1.0"
+description = "RCOM instrument control service and Qt Quick touchscreen console"
+requires-python = ">=3.9"
+dependencies = ["pyserial>=3.5,<4"]
+
+[project.optional-dependencies]
+gui = ["PySide6>=6.8,<6.11"]
+camera = ["pypylon==4.2.0", "numpy>=1.26,<3"]
+
+[project.scripts]
+rcom-control = "rcom.daemon:main"
+rcom-console = "rcom.gui:main"
+rcom-camera = "rcom.camera_daemon:main"
+
+[tool.setuptools.package-data]
+rcom = ["qml/*.qml", "qml/components/*.qml", "qml/components/qmldir"]
+
+[tool.setuptools.packages.find]
+include = ["rcom*"]
+

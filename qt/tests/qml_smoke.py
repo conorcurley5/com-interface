@@ -1,0 +1,802 @@
+"""Exercise real QML controls with a deterministic local service fixture.
+
+No serial connection, socket listener, display server or physical motion required.
+Screenshots are temporary inspection output, not shipped application assets.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from dataclasses import asdict
+from pathlib import Path
+from types import SimpleNamespace
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("QT_QUICK_BACKEND", "software")
+
+from PySide6.QtCore import QObject, QPointF, Property, QUrl, Signal, Slot, Qt, qInstallMessageHandler
+from PySide6.QtGui import QFont, QGuiApplication, QImage
+from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuickControls2 import QQuickStyle
+from PySide6.QtTest import QTest
+
+from rcom.config import Config
+from rcom.recipes import validate_recipe
+from rcom.camera import SimulatedCamera
+from rcom.camera_gui import CameraBridge, CameraImages
+
+
+class Fixture(QObject):
+    changed = Signal()
+    message = Signal(str, bool)
+    recipeSaved = Signal("QVariantMap")
+
+    def __init__(self):
+        super().__init__()
+        self.connected = True
+        self.actions = []
+        recipe = validate_recipe(dict(name="Separation cycle", steps=[
+            dict(kind="speed",value=1200,duration=30),dict(kind="wait",duration=5),
+            dict(kind="position",value=10000),dict(kind="stop")]), Config())
+        self.data = dict(online=True, ready=True, busy=False, simulated=True, canVerified=True,
+            recoveryRequired=False,error="",config=asdict(Config()),
+            status=dict(enabled=True,homed=True,fault=False,statusword=0x427,modeDisplay=3,
+                        velocityActual=0,positionActual=10000),
+            run=dict(state="idle",name="",step=0,total=0,elapsed=0),recipes=[recipe],
+            configWritable=True,configRevision=0,configSaving=False,configError="",
+            hostSettings=dict(busy=False,error="",notice="",
+                firmware=dict(available=True,reason="",phase="idle",active=False,busy=False,serialPaused=False,ports=[],log="",error="",message="Ready to download firmware",repository="https://github.com/conorcurley5/rcom-device.git",branch="main",environment="esp32-s3-devkitc-1",commit="",uploadedCommit=""),
+                updates=dict(available=True,busy=False,phase="idle",repository="https://github.com/conorcurley5/com-interface.git",branch="main",installedCommit="abc123456789",message="Ready to update",error="",reason=""),
+                serial=dict(busy=False,reason="",ports=[dict(path="/dev/serial/by-id/usb-ESP32-controller",device="/dev/ttyACM0",description="ESP32 controller",label="ESP32 controller · /dev/ttyACM0",aliases=["/dev/ttyACM0","/dev/serial/by-id/usb-ESP32-controller"])]),
+                network=dict(available=True,reason="",interfaces=["wlan0"],
+                interface="wlan0",enabled=True,address="192.168.1.42/24",connection="RCOM lab",
+                networks=[dict(ssid="Lab Wi-Fi",bssid="AA:BB:CC:DD:EE:01",strength=84,security="WPA2",active=False),
+                          dict(ssid="RCOM lab",bssid="AA:BB:CC:DD:EE:02",strength=62,security="WPA2",active=True)]),
+                display=dict(idleDimSeconds=0,reason="",backlights=[dict(id="test",name="Touchscreen",kind="backlight",brightness=80,writable=True)]),
+                storage=dict(root="/var/lib/rcom",category="recipes",device="/dev/sda1",available=True,busy=False,error="",notice="",reason="",
+                    capacity=dict(total=64000000000,free=42000000000),progress=dict(done=0,total=0,files=0,count=0,name=""),
+                    volumes=[dict(device="/dev/sda1",uuid="test-usb",label="Lab USB",filesystem="exfat",mounted=True,mount="/media/rcom/Lab USB",readonly=False,reason="")],
+                    local=dict(path="/var/lib/rcom/recipes",relative="",truncated=False,entries=[dict(name="recipe.json",directory=False,size=780)]),
+                    usb=dict(path="/media/rcom/Lab USB",relative="",truncated=False,writable=True,entries=[dict(name="imported.png",directory=False,size=2400000)]))),
+            history=[0]*20+[i*30 for i in range(40)]+[1200]*30+[1200-i*40 for i in range(30)],
+            events=[dict(time="10:42:00",level="info",message="Connection recovered; zero speed verified"),
+                    dict(time="10:41:50",level="info",message="Simulator connected")])
+
+    @Property("QVariantMap", notify=changed)
+    def stateData(self):
+        return self.data
+
+    @Property(bool, notify=changed)
+    def serviceConnected(self):
+        return self.connected
+
+    @Property("QVariantList", notify=changed)
+    def recipesData(self):
+        return self.data.get("recipes", [])
+
+    @Property("QVariantList", notify=changed)
+    def eventsData(self):
+        return self.data.get("events", [])
+
+    @Slot(str,str)
+    def command(self, action, payload):
+        fields=json.loads(payload)
+        self.actions.append((action,fields))
+        if action=="save_recipe":
+            recipe=validate_recipe(fields["recipe"],Config())
+            self.data["recipes"].append(recipe)
+            self.recipeSaved.emit(recipe)
+            self.changed.emit()
+        elif action=="save_config":
+            assert set(fields["config"]) == set(asdict(Config())), fields["config"]
+            Config(**fields["config"])
+            self.data["config"]=fields["config"]
+            self.data["configRevision"]+=1
+            self.changed.emit()
+        elif action=="display_save":
+            if "idleDimSeconds" in fields["display"]:
+                self.data["hostSettings"]["display"]["idleDimSeconds"]=fields["display"]["idleDimSeconds"]
+            self.changed.emit()
+        elif action=="storage_browse":
+            storage=self.data["hostSettings"]["storage"]
+            if fields["side"]=="local":
+                storage["category"]=fields.get("category",storage["category"])
+                storage["local"].update(relative=fields["path"],path="/var/lib/rcom/"+storage["category"]+("/"+fields["path"] if fields["path"] else ""),
+                    entries=[dict(name="capture.png",directory=False,size=4800000)] if fields["path"] else [dict(name="Run 1",directory=True,size=0),dict(name="capture.png",directory=False,size=4800000)])
+            self.changed.emit()
+        elif action in ("storage_mount","storage_unmount"):
+            storage=self.data["hostSettings"]["storage"]
+            storage["volumes"][0]["mounted"]=action=="storage_mount"
+            storage["usb"]["path"]="/media/rcom/Lab USB" if action=="storage_mount" else ""
+            storage["usb"]["entries"]=[dict(name="imported.png",directory=False,size=2400000)] if action=="storage_mount" else []
+            self.changed.emit()
+
+
+class CameraFixture(QObject):
+    changed = Signal()
+    featuresChanged = Signal()
+    frameChanged = Signal()
+    message = Signal(str, bool)
+
+    def __init__(self):
+        super().__init__()
+        self.camera = SimulatedCamera()
+        self.actions = []
+        self.preview = False
+        self.preview_changes = []
+        self.source = "image://camera/fixture"
+        self.preview_width, self.preview_height = 640, 400
+
+    @Property("QVariantMap", notify=changed)
+    def stateData(self):
+        return dict(serviceConnected=True, connected=True, acquiring=True, simulated=True, busy=False,
+                    status="Acquiring", model="Simulated camera", serial="SIMULATED", fps=20, frameAge=0.1,
+                    devices=self.camera.devices(), profiles=[dict(name="Lab", startup=True)], exports=["Lab"],
+                    previewWidth=self.preview_width, previewHeight=self.preview_height, previewMaxDimension=4096)
+
+    @Property("QVariantList", notify=featuresChanged)
+    def featuresData(self):
+        return self.camera.features()
+
+    @Property("QVariantList", notify=changed)
+    def devicesData(self):
+        return self.camera.devices()
+
+    @Property("QVariantList", notify=changed)
+    def profilesData(self):
+        return [dict(name="Lab", startup=True)]
+
+    @Property("QVariantList", notify=changed)
+    def exportsData(self):
+        return ["Lab"]
+
+    @Property(str, notify=frameChanged)
+    def frameSource(self):
+        return self.source
+
+    @Property(float, notify=frameChanged)
+    def displayFps(self):
+        return 20.0
+
+    @Slot(bool)
+    def setPreviewActive(self, value):
+        self.preview = value
+        self.preview_changes.append(value)
+
+    @Slot(bool)
+    def setFeaturesActive(self, value):
+        pass
+
+    @Slot(str, str)
+    def command(self, action, payload):
+        fields = json.loads(payload)
+        self.actions.append((action, fields))
+        if action == "set_preview":
+            self.preview_width, self.preview_height = fields["width"], fields["height"]
+            self.changed.emit()
+
+
+warnings=[]
+
+
+class DelayedCameraImages(CameraImages):
+    delay = 0
+    def requestImage(self, ident, size, requested_size):
+        if self.delay:
+            time.sleep(self.delay)
+        return super().requestImage(ident, size, requested_size)
+
+
+def handler(kind,context,message):
+    warnings.append(message)
+    print(message,file=sys.stderr)
+
+
+def main():
+    qInstallMessageHandler(handler)
+    QQuickStyle.setStyle("Basic")
+    app=QGuiApplication(sys.argv)
+    app.setFont(QFont("Helvetica Neue" if sys.platform == "darwin" else "DejaVu Sans",12))
+    # Feed the real GUI frame decoder a larger, fragmented RGB preview.
+    bridge=CameraBridge("/tmp/rcom-qml-unused.sock",CameraImages())
+    bridge.timer.stop()
+    bridge.preview_timer.stop()
+    bridge.socket.abort()
+    bridge.stream.abort()
+    payload=json.dumps(dict(width=1024,height=1024,length=1024*1024*3)).encode()+b"\n"+b"rgb"*(1024*1024)
+    aborted=[]
+    chunks=[payload[:1000],payload[1000:]]
+    bridge.stream=SimpleNamespace(readAll=lambda: chunks.pop(0),abort=lambda: aborted.append(True))
+    bridge.read_frames()
+    assert not bridge.url and not aborted
+    bridge.read_frames()
+    assert bridge.images.image.width()==1024 and bridge.images.image.height()==1024
+    assert bridge.url and not aborted
+    chunks.append(b'{"width":4097,"height":1,"length":12291}\n')
+    bridge.read_frames()
+    assert aborted
+    bridge.deleteLater()
+    engine=QQmlApplicationEngine()
+    backend=Fixture()
+    camera=CameraFixture()
+    images=DelayedCameraImages()
+    # A 4:3 source on a wider display exposes letterboxing/cropping errors.
+    frame=QImage(640,480,QImage.Format_RGB888)
+    frame.fill(Qt.red)
+    images.set_image(frame)
+    engine.addImageProvider("camera",images)
+    engine.rootContext().setContextProperty("cameraBackend",camera)
+    engine.rootContext().setContextProperty("backend",backend)
+    engine.rootContext().setContextProperty("fullScreen",False)
+    engine.load(QUrl.fromLocalFile(str(Path(__file__).parents[1]/"rcom/qml/Main.qml")))
+    assert engine.rootObjects(), "QML did not load"
+    window=engine.rootObjects()[0]
+    QTest.qWait(200)
+
+    def control(name):
+        result=window.findChild(QObject,name)
+        if result is None:
+            items=[window.contentItem()]
+            while items:
+                item=items.pop()
+                if item.objectName()==name:
+                    result=item
+                    break
+                items.extend(item.childItems())
+        assert result is not None, name
+        return result
+
+    def click(name):
+        item=control(name)
+        assert item.property("enabled"), f"{name} disabled"
+        assert item.property("visible"), f"{name} hidden"
+        ancestor=item.parentItem()
+        while ancestor:
+            if ancestor.metaObject().indexOfProperty("contentY")>=0:
+                y=item.mapToItem(ancestor,QPointF(item.width()/2,item.height()/2)).y()
+                if y>ancestor.height()-10:
+                    ancestor.setProperty("contentY",min(ancestor.property("contentHeight")-ancestor.height(),ancestor.property("contentY")+y-ancestor.height()+item.height()))
+                elif y<10:
+                    ancestor.setProperty("contentY",max(0,ancestor.property("contentY")+y-item.height()))
+                QTest.qWait(30)
+            ancestor=ancestor.parentItem()
+        point=item.mapToScene(QPointF(item.width()/2,item.height()/2)).toPoint()
+        QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,point)
+        QTest.qWait(60)
+
+    def screenshot(name):
+        QTest.qWait(80)
+        assert window.grabWindow().save(f"/tmp/rcom-{name}.png")
+
+    screenshot("control-ready")
+    click("cameraViewButton")
+    assert camera.preview
+    click("cameraSnapshotButton")
+    assert camera.actions[-1][0]=="snapshot"
+    preview_changes=len(camera.preview_changes)
+    click("cameraFullscreenButton")
+    assert window.property("cameraFullscreen")
+    assert control("cameraFullscreenStopButton").property("visible")
+    assert not control("stopButton").property("visible")
+    preview=control("cameraFullscreenPreviewImage")
+    for _ in range(100):
+        if preview.property("paintedWidth")>0:
+            break
+        QTest.qWait(20)
+    assert preview.property("paintedWidth")>0, f"Fullscreen image not ready: {preview.property('source')}"
+    assert not control("cameraPreviewImage").property("visible")
+    assert abs(preview.width()-window.width())<1
+    assert abs(preview.height()-window.height())<1
+    assert preview.property("paintedWidth")>=window.width()-1
+    assert preview.property("paintedHeight")>=window.height()-1
+    assert camera.preview and len(camera.preview_changes)==preview_changes
+    # Keep the red frame on screen while a deliberately slow green replacement loads.
+    images.delay=0.3
+    replacement=QImage(640,480,QImage.Format_RGB888)
+    replacement.fill(Qt.green)
+    images.set_image(replacement)
+    camera.source="image://camera/replacement"
+    camera.frameChanged.emit()
+    QTest.qWait(40)
+    sample=preview.mapToScene(QPointF(preview.width()/2,preview.height()/2)).toPoint()
+    assert window.grabWindow().pixelColor(sample).red()>200, "Preview cleared during asynchronous frame loading"
+    for _ in range(100):
+        QTest.qWait(20)
+        time.sleep(0.01)  # Let the Python image provider run on Qt's loader thread.
+        if window.grabWindow().pixelColor(sample).green()>100:
+            break
+    assert window.grabWindow().pixelColor(sample).green()>100, "Replacement frame did not appear"
+    assert window.grabWindow().pixelColor(1,1).green()>100, "Fullscreen image left a black border"
+    images.delay=0
+    screenshot("camera-fullscreen")
+    click("cameraExitFullscreenButton")
+    assert not window.property("cameraFullscreen")
+    assert control("forwardButton").property("visible")
+    assert camera.preview and len(camera.preview_changes)==preview_changes
+    click("cameraEnlargeButton")
+    assert control("stopButton").property("visible")
+    assert not control("forwardButton").property("visible")
+    screenshot("camera-expanded")
+    click("cameraReduceButton")
+    click("instrumentViewButton")
+    assert not camera.preview
+    window.resize(1024,600)
+    QTest.qWait(100)
+    for name in ("instrumentViewButton", "cameraViewButton"):
+        assert not control(name).property("contentItem").property("truncated"), f"{name} clips its label"
+    click("cameraViewButton")
+    compact_preview_changes=len(camera.preview_changes)
+    click("cameraFullscreenButton")
+    compact_preview=control("cameraFullscreenPreviewImage")
+    for _ in range(100):
+        if compact_preview.property("paintedWidth")>0:
+            break
+        QTest.qWait(20)
+        time.sleep(0.01)
+    assert abs(compact_preview.width()-1024)<1
+    assert abs(compact_preview.height()-600)<1
+    assert compact_preview.property("paintedWidth")>=1023
+    assert compact_preview.property("paintedHeight")>=599
+    assert camera.preview and len(camera.preview_changes)==compact_preview_changes
+    screenshot("camera-fullscreen-compact")
+    click("cameraExitFullscreenButton")
+    assert camera.preview and len(camera.preview_changes)==compact_preview_changes
+    click("instrumentViewButton")
+    window.resize(1280,800)
+    QTest.qWait(100)
+    if "--camera-only" in sys.argv:
+        assert not warnings, f"QML warnings: {warnings}"
+        print("Camera Qt checks passed: 1280×800 and 1024×600 fullscreen image bounds, aspect crop, no black border, retained frames during loading, uninterrupted preview, exit controls and unclipped view labels")
+        del engine
+        return 0
+    window.setProperty("toastDuration",350)
+    backend.message.emit("Test notification",True)
+    QTest.qWait(30)
+    assert window.property("unreadNotifications")==1
+    assert control("notificationToast").property("visible")
+    assert control("notificationToastText").property("text")=="Test notification"
+    screenshot("notification-toast")
+    QTest.qWait(300)
+    assert not control("notificationToast").property("visible")
+    assert window.property("unreadNotifications")==1
+    window.setProperty("toastDuration",5000)
+    backend.message.emit("First queued notification",False)
+    backend.message.emit("Second queued notification",False)
+    QTest.qWait(30)
+    assert control("notificationToastText").property("text")=="First queued notification"
+    click("dismissToastButton")
+    assert control("notificationToastText").property("text")=="Second queued notification"
+    click("viewToastButton")
+    assert control("notificationCenter").property("visible")
+    assert window.property("unreadNotifications")==0
+    assert not control("notificationToast").property("visible")
+    screenshot("notifications")
+    before_stop=len(backend.actions)
+    click("stopButton")
+    assert len(backend.actions)==before_stop+1
+    assert backend.actions[-1][0]=="stop"
+    assert not control("notificationCenter").property("visible")
+    def saved_notifications():
+        value=window.property("notifications")
+        return value.toVariant() if hasattr(value,"toVariant") else value
+    assert any(item["message"]=="Test notification" for item in saved_notifications())
+    backend.data.update(error="Test drive fault",recoveryRequired=True,ready=False)
+    backend.changed.emit()
+    QTest.qWait(30)
+    assert control("notificationToastText").property("text")=="Test drive fault"
+    assert "Test drive fault" not in control("controlSummary").property("text")
+    count=len(saved_notifications())
+    backend.changed.emit()
+    QTest.qWait(30)
+    assert len(saved_notifications())==count, "Repeated snapshots must not repeat notifications"
+    click("dismissToastButton")
+    assert not control("resetFaultButton").property("visible")
+    backend.data["status"]["fault"]=True
+    backend.changed.emit()
+    QTest.qWait(30)
+    reset=control("resetFaultButton")
+    assert reset.property("visible") and reset.property("enabled")
+    window.resize(1024,600)
+    QTest.qWait(30)
+    assert not reset.property("contentItem").property("truncated")
+    assert reset.mapToScene(QPointF(0,0)).x()>=0
+    stop=control("stopButton")
+    assert stop.mapToScene(QPointF(stop.width(),0)).x()<=window.width()
+    backend.data["busy"]=True
+    backend.changed.emit()
+    QTest.qWait(30)
+    assert not reset.property("enabled")
+    backend.data["busy"]=False
+    backend.changed.emit()
+    QTest.qWait(30)
+    before_reset=len(backend.actions)
+    click("resetFaultButton")
+    assert len(backend.actions)==before_reset, "Fault reset must wait for confirmation"
+    assert control("confirmationApplyButton").property("text")=="Reset & enable"
+    click("confirmationApplyButton")
+    assert backend.actions[-1]==("reset_fault",{})
+    backend.data["status"]["fault"]=False
+    window.resize(1280,800)
+    backend.data.update(error="",recoveryRequired=False,ready=True)
+    backend.data["events"].insert(0,dict(time="10:43:00",level="info",message="New instrument activity"))
+    backend.changed.emit()
+    QTest.qWait(30)
+    assert control("notificationToastText").property("text")=="New instrument activity"
+    click("dismissToastButton")
+    QTest.qWait(1100)
+    assert not window.property("dimmed"), "Never dim must remain disabled after a touch"
+    click("manualTargetField")
+    assert control("numberPad").property("visible")
+    assert control("overlayStopButton").property("visible")
+    click("numberKey7")
+    click("numberKey5")
+    click("numberKey0")
+    screenshot("keypad")
+    click("numberApplyButton")
+    assert window.property("speedValue")==750
+    assert not control("overlayStopButton").property("visible")
+    click("manualTargetField")
+    click("overlayStopButton")
+    assert backend.actions[-1][0]=="stop"
+    assert not control("numberPad").property("visible")
+    click("forwardButton")
+    assert backend.actions[-1]==("speed",dict(value=750))
+    click("reverseButton")
+    assert backend.actions[-1]==("speed",dict(value=-750))
+    backend.data["busy"]=True
+    backend.changed.emit()
+    QTest.qWait(50)
+    assert not control("forwardButton").property("enabled")
+    assert control("stopButton").property("enabled")
+    click("stopButton")
+    assert backend.actions[-1][0]=="stop"
+    backend.data["busy"]=False
+    backend.changed.emit()
+    click("nav1")
+    assert window.property("page")==1
+    assert not control("stopButton").property("visible")
+    assert not control("overlayStopButton").property("visible")
+    screenshot("recipes")
+    click("newRecipeButton")
+    editor=control("recipeEditor")
+    assert editor.property("visible")
+    screenshot("recipe-editor")
+    click("recipeNameField")
+    assert control("nameKeyboard").property("visible")
+    control("nameKeyboard").setProperty("value","Touch recipe")
+    screenshot("keyboard")
+    click("nameDoneButton")
+    assert editor.property("recipeName")=="Touch recipe"
+    def recipe_number(field, value):
+        click(field)
+        assert control("numberPad").property("visible"), field
+        for digit in str(value):
+            click("numberKey"+digit)
+        click("numberApplyButton")
+        assert control(field).property("value")==str(value), field
+
+    recipe_number("recipeStep_acceleration0", 321)
+    recipe_number("recipeStep_deceleration0", 654)
+    click("addRecipeStep_position")
+    recipe_number("recipeStep_position_velocity1", 450)
+    recipe_number("recipeStep_acceleration1", 1111)
+    recipe_number("recipeStep_deceleration1", 2222)
+    screenshot("recipe-editor-profiles")
+    click("saveRecipeButton")
+    assert backend.actions[-1][0]=="save_recipe"
+    saved_steps=backend.actions[-1][1]["recipe"]["steps"]
+    assert saved_steps[0]==dict(kind="speed",value=500,duration=10,acceleration=321,deceleration=654)
+    assert saved_steps[1]==dict(kind="position",value=0,position_velocity=450,acceleration=1111,deceleration=2222)
+    assert not editor.property("visible")
+    click("newRecipeButton")
+    assert not control("overlayStopButton").property("visible")
+    click("cancelRecipeButton")
+    assert not editor.property("visible")
+    click("nav3")
+    assert not control("stopButton").property("visible")
+    screenshot("settings-instrument")
+    click("serialRefreshButton")
+    assert backend.actions[-1][0]=="serial_refresh"
+    click("serialPortChoice")
+    backend.data["hostSettings"]["serial"]["busy"]=True
+    backend.changed.emit()
+    QTest.qWait(30)
+    click("serialPortOption1")
+    backend.data["hostSettings"]["serial"]["busy"]=False
+    backend.changed.emit()
+    assert control("serialPortChoice").property("currentIndex")==0
+    screenshot("settings-serial-port")
+    click("settingsItem_motion")
+    assert control("settingsPageTitle").property("text")=="Motion"
+    click("configField_max_speed")
+    assert not control("overlayStopButton").property("visible")
+    click("numberKey1")
+    click("numberKey4")
+    click("numberKey0")
+    click("numberKey0")
+    click("numberApplyButton")
+    assert control("configSaveButton").property("enabled")
+    backend.data["status"]["velocityActual"]=500
+    backend.changed.emit()
+    QTest.qWait(30)
+    assert not control("configSaveButton").property("enabled")
+    assert "Stop the motor" in control("configSaveHint").property("text")
+    assert "500" in control("configSaveHint").property("text")
+    backend.data["status"]["velocityActual"]=0
+    backend.data["stopping"]=True
+    backend.changed.emit()
+    QTest.qWait(30)
+    assert not control("configSaveButton").property("enabled")
+    assert "zero speed" in control("configSaveHint").property("text")
+    backend.data["stopping"]=False
+    backend.data["status"]["busy"]=True
+    backend.changed.emit()
+    QTest.qWait(30)
+    assert not control("configSaveButton").property("enabled")
+    assert "operation to finish" in control("configSaveHint").property("text")
+    backend.data["status"]["busy"]=False
+    backend.data["configWritable"]=False
+    backend.changed.emit()
+    QTest.qWait(30)
+    assert not control("configSaveButton").property("enabled")
+    assert "storage is unavailable" in control("configSaveHint").property("text")
+    backend.data["configWritable"]=True
+    backend.changed.emit()
+    QTest.qWait(30)
+    assert control("configSaveButton").property("enabled")
+    assert control("configField_max_speed").property("value")=="1400"
+    click("settingsItem_position")
+    assert control("configField_min_position").property("visible")
+    click("settingsItem_homing")
+    assert control("configField_homing_method").property("visible")
+    click("settingsItem_connection")
+    assert control("serialPortChoice").property("currentIndex")==0
+    click("configSaveButton")
+    click("confirmationApplyButton")
+    assert backend.actions[-1][0]=="save_config"
+    assert backend.actions[-1][1]["config"]["max_speed"]==1400
+    assert backend.actions[-1][1]["config"]["port"]=="/dev/serial/by-id/usb-ESP32-controller"
+    assert backend.actions[-1][1]["config"]["homing_method"] is None
+    backend.data["hostSettings"]["serial"]["ports"]=[]
+    backend.data["hostSettings"]["serial"]["reason"]="No serial ports detected. Connect the controller and refresh."
+    backend.changed.emit()
+    QTest.qWait(30)
+    assert not control("serialPortChoice").property("enabled")
+    assert backend.data["config"]["port"]=="/dev/serial/by-id/usb-ESP32-controller"
+    click("settingsItem_preview")
+    assert control("settingsPageTitle").property("text")=="Camera"
+    recipe_number("cameraPreviewWidth", 1280)
+    recipe_number("cameraPreviewHeight", 1280)
+    click("cameraPreviewApply")
+    assert camera.actions[-1]==("set_preview",dict(width=1280,height=1280))
+    assert not control("cameraPreviewApply").property("enabled")
+    recipe_number("cameraPreviewWidth", 999)
+    click("cameraPreviewDiscard")
+    assert control("cameraPreviewWidth").property("value")=="1280"
+    screenshot("settings-camera-preview")
+    click("settingsItem_software")
+    assert control("settingsPageTitle").property("text")=="Software update"
+    before_update=len(backend.actions)
+    click("softwareUpdateButton")
+    assert len(backend.actions)==before_update, "Update must wait for confirmation"
+    assert control("confirmationApplyButton").property("text")=="Install update"
+    click("confirmationApplyButton")
+    assert backend.actions[-1]==("software_update",{})
+    backend.data["status"]["velocityActual"]=100
+    backend.changed.emit()
+    QTest.qWait(30)
+    assert not control("softwareUpdateButton").property("enabled")
+    backend.data["status"]["velocityActual"]=0
+    backend.data["hostSettings"]["updates"].update(busy=True,phase="running",message="Downloading latest source from GitHub…")
+    backend.changed.emit()
+    QTest.qWait(30)
+    assert not control("softwareUpdateButton").property("enabled")
+    assert not window.property("ready")
+    screenshot("settings-software-update")
+    backend.data["hostSettings"]["updates"].update(busy=False,phase="completed",message="Update installed; RCOM restarted successfully.")
+    backend.changed.emit()
+    QTest.qWait(30)
+    click("softwareUpdateRefreshButton")
+    assert backend.actions[-1]==("software_update_refresh",{})
+    click("settingsItem_firmware")
+    assert control("settingsPageTitle").property("text")=="Module firmware"
+    before_prepare=len(backend.actions)
+    click("firmwarePrepareButton")
+    assert len(backend.actions)==before_prepare
+    click("confirmationApplyButton")
+    assert backend.actions[-1]==("firmware_prepare",dict(physicalStopped=True))
+    firmware=backend.data["hostSettings"]["firmware"]
+    firmware.update(active=True,busy=False,serialPaused=True,phase="bootloader",commit="a"*40,message="Firmware ready. Put the RCOM module into bootloader mode.")
+    backend.changed.emit()
+    QTest.qWait(30)
+    assert not window.property("ready")
+    assert not control("stopButton").property("enabled")
+    assert "Release RST first" in control("firmwareBootInstructions").property("text")
+    assert not control("firmwareFlashButton").property("enabled")
+    screenshot("settings-firmware-bootloader")
+    click("firmwarePortsButton")
+    assert backend.actions[-1]==("firmware_ports",{})
+    firmware["ports"]=[dict(id="module-1",device="/dev/ttyACM0",label="ESP32-S3 · /dev/ttyACM0")]
+    backend.changed.emit()
+    QTest.qWait(30)
+    assert control("firmwarePortChoice").property("currentIndex")==-1
+    click("firmwarePortChoice")
+    click("firmwarePortOption0")
+    before_flash=len(backend.actions)
+    click("firmwareFlashButton")
+    assert len(backend.actions)==before_flash
+    click("confirmationApplyButton")
+    assert backend.actions[-1]==("firmware_flash",dict(portId="module-1"))
+    firmware.update(phase="flashing",busy=True,message="Flashing firmware…")
+    backend.changed.emit()
+    QTest.qWait(30)
+    assert not control("firmwareExitButton").property("enabled")
+    firmware.update(phase="reset",busy=False,ports=[],message="Firmware upload succeeded.")
+    backend.changed.emit()
+    QTest.qWait(30)
+    click("firmwareReconnectButton")
+    assert backend.actions[-1]==("firmware_reconnect",{})
+    firmware.update(active=False,phase="completed",serialPaused=False,message="Firmware uploaded and module reconnected. Recover the connection before motion.")
+    backend.changed.emit()
+    QTest.qWait(30)
+    click("settingsSection_network")
+    screenshot("settings-network")
+    click("wifiScanButton")
+    assert backend.actions[-1]==("network_scan",dict(interface="wlan0"))
+    click("wifiNetwork_0")
+    click("wifiPasswordField")
+    keyboard=control("settingsKeyboard")
+    assert keyboard.property("visible")
+    keyboard.setProperty("value"," spaced secret! ")
+    click("settingsTextDoneButton")
+    assert keyboard.property("value")==""
+    click("wifiConnectButton")
+    assert backend.actions[-1]==("network_connect",dict(interface="wlan0",bssid="AA:BB:CC:DD:EE:01",password=" spaced secret! "))
+    click("wifiDisconnectButton")
+    assert backend.actions[-1][0]=="network_disconnect"
+    click("settingsItem_network_status")
+    assert control("settingsPageTitle").property("text")=="Connection status"
+    click("networkStatusRefreshButton")
+    assert backend.actions[-1][0]=="settings_refresh"
+    screenshot("settings-network-status")
+    click("settingsSection_display")
+    screenshot("settings-display")
+    control("displayBrightness0").setProperty("value",65)
+    click("displayApply0")
+    assert backend.actions[-1]==("display_save",dict(display=dict(id="test",brightness=65)))
+    click("settingsItem_idle")
+    click("displayDim60")
+    assert backend.actions[-1]==("display_save",dict(display=dict(idleDimSeconds=60)))
+    window.setProperty("dimmed",True)
+    QTest.qWait(30)
+    assert not control("overlayStopButton").property("visible")
+    click("idleWakeArea")
+    assert not window.property("dimmed")
+    click("nav0")
+    window.setProperty("dimmed",True)
+    QTest.qWait(30)
+    assert control("overlayStopButton").property("visible")
+    before_stop=len(backend.actions)
+    click("overlayStopButton")
+    assert len(backend.actions)==before_stop+1
+    assert backend.actions[-1][0]=="stop"
+    assert not window.property("dimmed")
+    click("nav3")
+    click("settingsSection_activity")
+    assert control("activityHealthPanel").property("visible")
+    assert not control("activityEventsPanel").property("visible")
+    click("readFaultMemoryButton")
+    assert backend.actions[-1][0]=="read_errors"
+    click("settingsItem_events")
+    assert control("activityEventsPanel").property("visible")
+    screenshot("settings-activity")
+    click("nav2")
+    assert window.property("page")==2
+    assert not control("stopButton").property("visible")
+    click("storageCategory_images")
+    screenshot("settings-storage")
+    click("storageEntry_local_0")
+    assert backend.actions[-1]==("storage_browse",dict(side="local",path="Run 1"))
+    click("storageUp_local")
+    assert backend.actions[-1]==("storage_browse",dict(side="local",path=""))
+    click("storageEntry_local_1")
+    click("storageCopy_local")
+    assert backend.actions[-1]==("storage_transfer",dict(direction="export",mode="copy",names=["capture.png"],context=dict(category="images",local="",usb="",device="/dev/sda1",uuid="test-usb")))
+    click("storageEntry_usb_0")
+    click("storageMove_usb")
+    click("confirmationApplyButton")
+    assert backend.actions[-1][0]=="storage_transfer"
+    assert backend.actions[-1][1]["direction"]=="import"
+    assert backend.actions[-1][1]["mode"]=="move"
+    click("storageFolder_local")
+    keyboard.setProperty("value","New run")
+    click("settingsTextDoneButton")
+    assert backend.actions[-1]==("storage_mkdir",dict(side="local",name="New run"))
+    click("storageDiagnosticsButton")
+    assert backend.actions[-1][0]=="storage_diagnostics"
+    click("storageMountButton")
+    assert backend.actions[-1]==("storage_unmount",dict(device="/dev/sda1"))
+    assert control("storageFiles_usb").property("count")==0
+    assert control("storageEmpty_usb").property("text")=="Select and mount a USB volume"
+    click("storageMountButton")
+    assert backend.actions[-1]==("storage_mount",dict(device="/dev/sda1"))
+    assert control("storageFiles_usb").property("count")==1
+    assert not control("storageEmpty_usb").property("visible")
+    usb=backend.data["hostSettings"]["storage"]["usb"]
+    saved_usb=dict(usb)
+    usb.update(path="",entries=[],error="USB mount is not visible to the control service.")
+    backend.changed.emit()
+    QTest.qWait(100)
+    assert control("storageFiles_usb").property("count")==0
+    assert control("storageEmpty_usb").property("text")==usb["error"]
+    assert not control("storageCopy_local").property("enabled")
+    usb.clear()
+    usb.update(saved_usb)
+    backend.changed.emit()
+    QTest.qWait(100)
+    window.resize(1024,600)
+    click("nav3")
+    click("settingsSection_instrument")
+    for category in ("connection","motion","position","homing","preview","software","firmware"):
+        click("settingsItem_"+category)
+        screenshot("settings-compact-"+category)
+    click("settingsSection_network")
+    click("settingsItem_wifi")
+    screenshot("settings-compact-network")
+    click("settingsSection_display")
+    for category in ("brightness","idle","screen"):
+        click("settingsItem_"+category)
+        screenshot("settings-compact-"+category)
+    assert control("displayResolution").property("visible")
+    click("settingsSection_activity")
+    for category in ("health","events"):
+        click("settingsItem_"+category)
+        screenshot("settings-compact-"+category)
+    click("nav2")
+    screenshot("storage-compact")
+    nav_settings=control("nav3")
+    assert nav_settings.mapToScene(QPointF(0,nav_settings.height())).y() < control("notificationsButton").mapToScene(QPointF(0,0)).y()
+    click("nav0")
+    window.resize(1024,600)
+    QTest.qWait(100)
+    assert control("forwardButton").property("visible")
+    assert control("forwardButton").mapToScene(QPointF(0,54)).y() < 600
+    screenshot("compact")
+    click("nav1")
+    click("newRecipeButton")
+    click("addRecipeStep_position")
+    recipe_number("recipeStep_position_velocity1", 250)
+    screenshot("recipe-editor-compact")
+    for field in ("recipeStep_position_velocity1", "recipeStep_acceleration1", "recipeStep_deceleration1"):
+        item=control(field)
+        assert item.width()>=150, (field, item.width())
+        assert item.mapToScene(QPointF(item.width(),0)).x()<=window.width(), field
+    click("cancelRecipeButton")
+    click("nav3")
+    click("settingsSection_camera")
+    for category in ("camera_connection","camera_image","camera_acquisition","camera_trigger","camera_profiles","camera_advanced"):
+        click("settingsItem_"+category)
+        screenshot("settings-compact-"+category)
+    assert control("cameraFeatureList").property("count")>0
+    click("nav0")
+    backend.connected=False
+    backend.data={}
+    backend.changed.emit()
+    QTest.qWait(100)
+    assert not control("forwardButton").property("enabled")
+    assert not control("stopButton").property("enabled")
+    assert control("connectionLabel").property("text")=="Offline"
+    screenshot("offline")
+    click("notificationsButton")
+    screenshot("notifications-offline")
+    click("closeNotificationsButton")
+    assert not warnings, f"QML warnings: {warnings}"
+    print("QML smoke passed: motion, recipes, Instrument/Network/Display/Storage controls, folder navigation, USB mount/unmount, copy/move, diagnostics, stop while dimmed, offline gating, 1280×800 and 1024×600 renders")
+    del engine
+    return 0
+
+
+if __name__=="__main__":
+    sys.exit(main())
