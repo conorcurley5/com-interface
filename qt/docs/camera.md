@@ -58,7 +58,7 @@ preserve its aspect ratio. The current frame stays visible while the next frame
 loads asynchronously. Enlarging keeps the same camera stream active. Acquisition continues when
 other pages are open; RGB conversion stops while preview is hidden after the
 initial image. The preview defaults to at most 640 × 400 RGB and targets up to 10 FPS.
-Settings → Instrument → Camera lets you enter custom maximum preview width and
+Settings → Camera → Frontend lets you enter custom maximum preview width and
 height (1–4096 pixels each). The image fits within those bounds, keeps the sensor's
 aspect ratio and is never upscaled. For example, 1280 × 1280 produces a 1280 × 1280
 preview from a square sensor of at least that size. Values apply to the next image
@@ -77,16 +77,30 @@ camera timestamp/block ID, host capture time and frame age. Snapshot saves the
 retained image rather than triggering a new exposure. The preview labels stale
 images while waiting for triggers. Reconnect clears the previous camera's image.
 
-Settings → Camera offers Connection, Image, Acquisition, Trigger & I/O, Profiles
-and Advanced. Everyday pages select related features by name; Advanced searches
-the complete exposed feature tree, including device transport, stream grabber and
-acquisition maps. Names, descriptions, types, choices, units, ranges/increments
-and access permissions come from the connected camera. Selectors refresh dependent
-features. Auto functions may lock manual controls. Settings are read when opening
-Camera settings, applying a change or pressing Refresh; the full feature tree is
-not polled during live acquisition. Use Refresh to inspect changes made by auto
-functions. Feature-read errors are reported without disconnecting the camera.
-Acquisition lifecycle and device reset commands use dedicated controls.
+Settings → Camera offers Connection, Frontend, Basic, Profiles and Advanced.
+Connection retains device selection, reconnect and acquisition controls. Frontend
+contains the application's preview dimensions, separate from the sensor ROI.
+
+Basic has a fixed set of controls: Exposure time, Trigger Mode, Width, Height,
+Offset X/Y, Reverse X/Y, Gain, Light source and Balance white (white-balance auto
+mode). Only these named nodes are read for current values, permissions, limits
+and choices; there is no feature-tree discovery. Legacy exposure/gain node names
+are supported. Unsupported controls stay visible as unavailable. Refresh values
+reads only this set. Writes validate the individual node directly, including after
+stopping acquisition when requested.
+
+Advanced starts without discovering parameters. Press **Request parameters** to
+load the exposed camera, transport, stream-grabber and acquisition maps. Its
+sidebar groups parameters by the final category in their tag: for example,
+`Camera/Sequencer Control` appears under **Sequencer Control**. Select a class to
+view its parameter list, or search within that class. Requested parameters remain
+cached while navigating; edits in other views invalidate that cache, and
+reconnecting always requires a fresh request. When editing in Advanced, values
+and dependent permissions are read back. Opening Connection, Frontend, Profiles
+or Advanced does not enumerate the tree. The full tree is never polled during
+live acquisition, and hidden settings are not sent in heartbeat messages.
+Feature-read errors are reported without disconnecting the camera. Acquisition
+lifecycle and device reset commands use dedicated controls.
 
 Changes apply immediately and are read back; they are not automatically saved to
 a startup profile. Stop acquisition before changing locked features, or enable
@@ -136,7 +150,7 @@ Sockets have mode 0600 and are not exposed over the network. The frame channel
 accepts a `next` line and returns one JSON header followed by exactly `length`
 RGB bytes. An `unchanged: true` header carries no new pixels. At most one request
 is outstanding in the GUI. Control heartbeats carry only small status fields;
-feature data is subscribed to separately while Camera settings is visible.
+feature data is subscribed to separately only while Basic or Advanced is visible.
 
 ```sh
 PYTHONPATH=qt python3 -m unittest discover -s qt/tests -p 'test_*.py'

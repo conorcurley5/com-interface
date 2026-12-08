@@ -66,10 +66,12 @@ async def serve(args):
                         enabled = message.get("enabled")
                         if type(enabled) is not bool:
                             raise ValueError("Feature subscription must be true or false")
+                        mode = message.get("mode", "basic") if enabled else "none"
+                        if mode not in ("none", "basic", "advanced"):
+                            raise ValueError("Invalid camera feature mode")
                         want_features = enabled
                         feature_revision = -1
-                        if enabled:
-                            await asyncio.shield(asyncio.wrap_future(worker.submit(dict(action="refresh"))))
+                        await asyncio.shield(asyncio.wrap_future(worker.submit(dict(action="feature_mode", mode=mode))))
                     else:
                         await asyncio.shield(asyncio.wrap_future(worker.submit(message)))
                     result = dict(type="result", id=ident, ok=True)

@@ -33,6 +33,12 @@ def validate_recipe(data: dict, config: Config) -> dict:
         raise ValueError("Recipe identifier must be a UUID string")
     result = {"id": str(UUID(data["id"])) if data.get("id") else str(uuid4()),
               "name": name.strip(), "steps": [], "version": 1}
+    if "imaging" in data:
+        imaging = data["imaging"]
+        if not isinstance(imaging, dict) or imaging.get("trigger_mode", "On") not in ("On", "Off"):
+            raise ValueError("Imaging trigger mode must be On or Off")
+        result["imaging"] = dict(trigger_mode=imaging.get("trigger_mode", "On"),
+            exposure_time=number(imaging.get("exposure_time", 100), 0.1, 1000000000, "Exposure time"))
     for step in steps:
         if not isinstance(step, dict):
             raise ValueError("Invalid recipe step")

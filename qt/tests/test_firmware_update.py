@@ -126,6 +126,33 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.controller.maintenance, "")
         self.assertIn("Compile failed", self.updater.state["error"])
 
+    async def test_preparation_timeout_keeps_cached_packages_and_allows_explicit_retry(self):
+        cached = self.updater.root / "platformio" / "packages" / "toolchain-fixture" / "compiler"
+        cached.parent.mkdir(parents=True)
+        cached.write_text("installed package")
+        runner = self.updater.runner
+
+        async def timeout_build(*args, **kwargs):
+            if args[0] == self.pio:
+                raise asyncio.TimeoutError()
+            return await runner(*args, **kwargs)
+
+        self.updater.runner = timeout_build
+        await self.action("firmware_prepare", physicalStopped=True)
+        self.assertEqual(self.updater.state["phase"], "failed")
+        self.assertFalse(self.updater.state["active"])
+        self.assertFalse(self.updater.state["busy"])
+        self.assertFalse(self.device.suspended)
+        self.assertEqual(self.controller.maintenance, "")
+        self.assertIn("timed out", self.updater.state["error"])
+        self.assertEqual(cached.read_text(), "installed package")
+        self.assertFalse(any("upload" in call for call in self.calls))
+
+        self.updater.runner = runner
+        await self.prepared()
+        self.assertEqual(cached.read_text(), "installed package")
+        self.assertEqual(sum("clone" in call for call in self.calls), 2)
+
     async def test_failed_controlled_stop_never_downloads_or_releases_serial(self):
         self.controller.online = True
         self.controller.stop.side_effect = DeviceError("No confirmed stop")
@@ -194,7 +221,7 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
     async def test_timeout_terminates_uploader_process_group(self):
         await self.prepared()
         # A real, harmless subprocess proves timeout cleanup and streamed logging.
-        with self.assertRaises(asyncio.TimeoutError):
+        with self.assertRaisesRegex(asyncio.TimeoutError, "timed out after 0.1 seconds"):
             await self.updater.command(sys.executable, "-u", "-c", "import time; print('fixture output'); time.sleep(20)", timeout=0.1)
         self.assertIn("fixture output", self.updater.state["log"])
 

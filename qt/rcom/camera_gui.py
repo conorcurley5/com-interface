@@ -45,8 +45,8 @@ class CameraBridge(QObject):
         self.catalog = dict(devices=[], profiles=[], exports=[])
         self.connected = False
         self.active = False
-        self.features_active = False
-        self.features_subscribed = False
+        self.features_mode = "none"
+        self.features_subscribed = None
         self.busy = False
         self.frame_pending = False
         self.frame_requested_at = 0
@@ -116,7 +116,7 @@ class CameraBridge(QObject):
 
     def disconnected(self):
         self.connected = False
-        self.features_subscribed = False
+        self.features_subscribed = None
         self.state = {}
         self.features = []
         self.catalog = dict(devices=[], profiles=[], exports=[])
@@ -167,15 +167,20 @@ class CameraBridge(QObject):
             self.stream.abort()
             self.clear_frame()
 
-    @Slot(bool)
-    def setFeaturesActive(self, active):
-        self.features_active = active
+    @Slot(str)
+    def setFeaturesMode(self, mode):
+        if mode not in ("none", "basic", "advanced"):
+            return
+        if mode != self.features_mode:
+            self.features_mode = mode
+            self.features = []
+            self.featuresChanged.emit()
         self.sync_feature_subscription()
 
     def sync_feature_subscription(self):
-        if self.connected and not self.busy and self.features_active != self.features_subscribed:
-            if self.command("features_subscribe", json.dumps(dict(enabled=self.features_active))):
-                self.features_subscribed = self.features_active
+        if self.connected and not self.busy and self.features_mode != self.features_subscribed:
+            if self.command("features_subscribe", json.dumps(dict(enabled=self.features_mode != "none", mode=self.features_mode))):
+                self.features_subscribed = self.features_mode
 
     def request_frame(self):
         if not self.active or self.frame_pending or self.stream.state() != QLocalSocket.ConnectedState:
@@ -217,12 +222,14 @@ class CameraBridge(QObject):
                 message = json.loads(line)
                 if message.get("type") == "snapshot":
                     if message.get("connected") and not self.state.get("connected"):
-                        self.features_subscribed = False
+                        self.features_subscribed = None
                     catalog = {key: message.get(key, []) for key in self.catalog}
                     if catalog != self.catalog:
                         self.catalog = catalog
                         self.catalogChanged.emit()
                     features = message.pop("features", self.features)
+                    if message.get("featureMode") != self.features_mode:
+                        features = []
                     if features != self.features:
                         self.features = features
                         self.featuresChanged.emit()

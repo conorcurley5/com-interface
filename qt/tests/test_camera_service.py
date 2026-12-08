@@ -77,8 +77,29 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         messages = [json.loads(line) for line in writer.data.splitlines()]
         self.assertTrue(any(m.get("id") == 7 and m.get("ok") for m in messages))
         self.assertTrue(any(m.get("type") == "snapshot" and m.get("features") for m in messages))
+        features = next(m["features"] for m in messages if m.get("features"))
+        self.assertEqual(len(features), 11)
+        self.assertNotIn("DeviceUserID", [f["name"] for f in features])
         self.assertEqual(self.worker.backend.values["ExposureTime"], 1234)
         self.assertTrue(writer.closed)
+
+    async def test_advanced_subscription_does_not_discover_until_requested(self):
+        reader, writer = asyncio.StreamReader(), Writer()
+        client = asyncio.create_task(self.callbacks[self.path](reader, writer))
+        with patch.object(self.worker.backend, "features", wraps=self.worker.backend.features) as discover:
+            reader.feed_data(b'{"id":1,"action":"features_subscribe","enabled":true,"mode":"advanced"}\n')
+            await self.until(lambda: b'"id":1' in writer.data)
+            discover.assert_not_called()
+            messages = [json.loads(line) for line in writer.data.splitlines()]
+            self.assertFalse(any(m.get("features") for m in messages))
+            reader.feed_data(b'{"id":2,"action":"request_parameters"}\n')
+            await self.until(lambda: b'"id":2' in writer.data)
+            discover.assert_called_once()
+            reader.feed_eof()
+            await client
+        messages = [json.loads(line) for line in writer.data.splitlines()]
+        features = next(m["features"] for m in messages if m.get("features"))
+        self.assertIn("DeviceUserID", [f["name"] for f in features])
 
     async def test_invalid_command_returns_error_and_connection_survives(self):
         reader, writer = asyncio.StreamReader(), Writer()

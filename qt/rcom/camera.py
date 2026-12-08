@@ -15,8 +15,10 @@ import threading
 import time
 import zlib
 from pathlib import Path
+from uuid import uuid4
 
 from .config import save_json
+from .video import VideoRecorder
 
 PREVIEW_WIDTH, PREVIEW_HEIGHT = 640, 400
 MAX_PREVIEW_DIMENSION = 4096
@@ -24,7 +26,31 @@ PREVIEW_INTERVAL = 0.1
 MAX_FRAME = MAX_PREVIEW_DIMENSION ** 2 * 3
 MAX_MESSAGE = 2 * 1024 * 1024
 MANAGED = {"AcquisitionStart", "AcquisitionStop", "AcquisitionAbort", "DeviceReset"}
+# Fixed Basic controls, with legacy Basler names as fallbacks. Only these nodes
+# are inspected; discovering the complete GenICam tree is an explicit action.
+BASIC_FEATURES = (
+    ("Exposure time", ("ExposureTime", "ExposureTimeAbs")),
+    ("Trigger Mode", ("TriggerMode",)),
+    ("Width", ("Width",)), ("Height", ("Height",)),
+    ("Offset X", ("OffsetX",)), ("Offset Y", ("OffsetY",)),
+    ("Reverse X", ("ReverseX",)), ("Reverse Y", ("ReverseY",)),
+    ("Gain", ("Gain", "GainRaw")),
+    ("Light source", ("LightSourcePreset", "LightSourceSelector")),
+    ("Balance white", ("BalanceWhiteAuto",)),
+)
 LOG = logging.getLogger(__name__)
+
+
+def basic_features(backend):
+    result = []
+    for label, names in BASIC_FEATURES:
+        feature = next((f for name in names if (f := backend.feature("camera:"+name)) is not None), None)
+        if feature is None:
+            feature = dict(key="camera:"+names[0], name=names[0], kind="unavailable", value=None,
+                           available=False, readable=False, writable=False,
+                           description="Not supported by this camera.")
+        result.append(dict(feature, label=label, category="Basic"))
+    return result
 
 
 def validate_preview(width, height):
@@ -85,6 +111,7 @@ def png_bytes(width, height, pixels):
 
 class BaslerCamera:
     preview_width, preview_height = PREVIEW_WIDTH, PREVIEW_HEIGHT
+    record_full_resolution = False
 
     def __init__(self):
         from pypylon import genicam, pylon
@@ -145,59 +172,74 @@ class BaslerCamera:
             raise ValueError("Hardware reset is unavailable on this camera")
         node.Execute()
 
-    def features(self):
+    def feature(self, key, category="", node=None):
+        """Read one named node without traversing any categories or other maps."""
+        scope, name = key.split(":", 1)
+        if node is None:
+            getters = {"camera": self.camera.GetNodeMap, "transport": self.camera.GetTLNodeMap,
+                       "stream": self.camera.GetStreamGrabberNodeMap,
+                       "acquisition": self.camera.GetInstantCameraNodeMap}
+            if scope not in getters:
+                return None
+            node = getters[scope]().GetNode(name)
         g = self.genicam
         kinds = {g.intfIInteger: "integer", g.intfIFloat: "float", g.intfIBoolean: "boolean",
                  g.intfIEnumeration: "enum", g.intfIString: "string", g.intfICommand: "command"}
+        if node is None or not g.IsImplemented(node):
+            return None
+        info = node.GetNode()
+        kind = kinds.get(info.GetPrincipalInterfaceType())
+        if kind is None:
+            return None
+        readable, writable = g.IsReadable(node), g.IsWritable(node)
+        item = dict(key=key, name=name, label=info.GetDisplayName() or name,
+                    category=category, kind=kind, readable=readable, writable=writable,
+                    available=g.IsAvailable(node), description=info.GetToolTip() or "", value=None)
+        try:
+            if kind != "command" and readable:
+                item["value"] = node.ToString() if kind == "enum" else node.GetValue()
+            if kind in ("integer", "float") and g.IsAvailable(node):
+                item.update(minimum=node.GetMin(), maximum=node.GetMax(), unit=node.GetUnit() or "")
+                try:
+                    item["increment"] = node.GetInc()
+                except Exception:
+                    item["increment"] = 0
+            if kind == "enum":
+                item["choices"] = [entry.GetSymbolic() for entry in node.GetEntries() if g.IsAvailable(entry)]
+            if kind == "string":
+                item["maxLength"] = node.GetMaxLength()
+            if name in MANAGED:
+                item.update(writable=False, description="Use the camera connection and acquisition controls.")
+            if kind == "integer" and any(abs(item.get(key) or 0) > 9007199254740991 for key in ("minimum", "maximum", "value")):
+                # Preserve 64-bit values exactly across JSON, QVariant and QML.
+                item["largeInteger"] = True
+                for field in ("value", "minimum", "maximum", "increment"):
+                    if item.get(field) is not None:
+                        item[field] = str(item[field])
+            json.dumps(item, allow_nan=False)
+        except Exception:
+            # Keep fixed controls visible even when an auto function locks a node.
+            item = {field: item[field] for field in ("key", "name", "label", "category", "kind", "description")}
+            item.update(value=None, readable=False, writable=False, available=False)
+        return item
+
+    def features(self):
         features = []
         for scope, nodemap in self.maps().items():
             seen = set()
             def visit(node, category, depth=0):
-                # GenApi value interfaces expose INode metadata through GetNode().
                 info = node.GetNode()
                 name = info.GetName()
                 if name in seen or depth > 20:
                     return
                 seen.add(name)
-                interface = info.GetPrincipalInterfaceType()
-                if interface == g.intfICategory:
+                if info.GetPrincipalInterfaceType() == self.genicam.intfICategory:
                     for child in node.GetFeatures():
                         visit(child, category if name == "Root" else category + "/" + info.GetDisplayName(), depth+1)
                     return
-                if interface not in kinds or not g.IsImplemented(node):
-                    return
-                kind = kinds[interface]
-                readable, writable = g.IsReadable(node), g.IsWritable(node)
-                item = dict(key=scope+":"+name, name=name, label=info.GetDisplayName() or name,
-                            category=category, kind=kind, readable=readable, writable=writable,
-                            available=g.IsAvailable(node), description=info.GetToolTip() or "", value=None)
-                try:
-                    if kind != "command" and readable:
-                        item["value"] = node.ToString() if kind == "enum" else node.GetValue()
-                    if kind in ("integer", "float") and g.IsAvailable(node):
-                        item.update(minimum=node.GetMin(), maximum=node.GetMax(), unit=node.GetUnit() or "")
-                        try:
-                            item["increment"] = node.GetInc()
-                        except Exception:
-                            item["increment"] = 0
-                    if kind == "enum":
-                        item["choices"] = [entry.GetSymbolic() for entry in node.GetEntries() if g.IsAvailable(entry)]
-                    if kind == "string":
-                        item["maxLength"] = node.GetMaxLength()
-                    if name in MANAGED:
-                        item.update(writable=False, description="Use the camera connection and acquisition controls.")
-                    if kind == "integer" and any(abs(item.get(key) or 0) > 9007199254740991 for key in ("minimum", "maximum", "value")):
-                        # Preserve 64-bit values exactly across JSON, QVariant and QML.
-                        item["largeInteger"] = True
-                        for key in ("value", "minimum", "maximum", "increment"):
-                            if item.get(key) is not None:
-                                item[key] = str(item[key])
-                    # JSON/QML cannot represent non-finite numeric limits.
-                    json.dumps(item, allow_nan=False)
+                item = self.feature(scope+":"+name, category, node)
+                if item is not None:
                     features.append(item)
-                except Exception:
-                    # A feature can become unavailable while auto functions run.
-                    return
             root = nodemap.GetNode("Root")
             if root is not None:
                 visit(root, scope.title())
@@ -263,7 +305,8 @@ class BaslerCamera:
                 rows = np.arange(target_height) * height // target_height
                 columns = np.arange(target_width) * width // target_width
                 preview = image[rows[:, None], columns]
-            return received, dict(width=preview.shape[1], height=preview.shape[0], pixels=preview.tobytes(),
+            recording = dict(pixels=image.tobytes(), width=width, height=height) if self.record_full_resolution else None
+            return received, dict(width=preview.shape[1], height=preview.shape[0], pixels=preview.tobytes(), _recording=recording,
                                   sensorWidth=width, sensorHeight=height, timestamp=int(result.GetTimeStamp()),
                                   blockId=int(result.GetBlockID()), _received_at=self.pending_time[0], capturedAt=self.pending_time[1])
         finally:
@@ -290,6 +333,7 @@ class BaslerCamera:
 class SimulatedCamera:
     """Explicit camera simulation for development without the vendor runtime."""
     preview_width, preview_height = PREVIEW_WIDTH, PREVIEW_HEIGHT
+    record_full_resolution = False
 
     def __init__(self):
         self.opened = False
@@ -299,6 +343,8 @@ class SimulatedCamera:
         self.pending_frame = None
         self.values = {"ExposureTime": 5000.0, "ExposureAuto": "Off", "Gain": 0.0, "GainAuto": "Off",
                        "Width": 640, "Height": 400, "TriggerSelector": "FrameStart", "TriggerMode": "Off",
+                       "OffsetX": 0, "OffsetY": 0, "ReverseX": False, "ReverseY": False,
+                       "LightSourcePreset": "Daylight5000K", "BalanceWhiteAuto": "Off",
                        "TriggerSource": "Software", "AcquisitionFrameRate": 20.0, "DeviceUserID": "RCOM simulator"}
     def devices(self):
         return [dict(serial="SIMULATED", model="Simulated camera")]
@@ -314,22 +360,28 @@ class SimulatedCamera:
         pass
     def stop(self):
         pass
+    def feature(self, key):
+        name = key.split(":", 1)[1]
+        if key == "camera:TriggerSoftware":
+            return dict(key=key, name=name, label="Software trigger", kind="command", category="Camera/Trigger",
+                        readable=False, writable=self.values["TriggerMode"] == "On" and self.values["TriggerSource"] == "Software",
+                        available=True, value=None)
+        if not key.startswith("camera:") or name not in self.values:
+            return None
+        value = self.values[name]
+        choices = {"ExposureAuto": ["Off", "Once", "Continuous"], "GainAuto": ["Off", "Once", "Continuous"],
+                   "BalanceWhiteAuto": ["Off", "Once", "Continuous"], "LightSourcePreset": ["Daylight5000K", "Tungsten2800K"],
+                   "TriggerMode": ["Off", "On"], "TriggerSelector": ["FrameStart"], "TriggerSource": ["Software", "Line1"]}
+        kind = "enum" if name in choices else "boolean" if type(value) is bool else "integer" if type(value) is int else "string" if isinstance(value, str) else "float"
+        return dict(key=key, name=name, label=name, kind=kind, value=value,
+                    category="Camera/"+("Trigger" if name.startswith("Trigger") else "Image"),
+                    readable=True, available=True, writable=True, choices=choices.get(name, []),
+                    minimum=16 if name in ("Width", "Height") else 0.1 if name == "AcquisitionFrameRate" else 0,
+                    maximum=640 if name == "Width" else 400 if name == "Height" else 1000000,
+                    increment=2 if kind == "integer" else 0, unit="µs" if name == "ExposureTime" else "",
+                    description="Simulated camera feature", maxLength=64)
     def features(self):
-        result = []
-        for name, value in self.values.items():
-            kind = "enum" if name in ("ExposureAuto", "GainAuto", "TriggerMode", "TriggerSelector", "TriggerSource") else "integer" if name in ("Width", "Height") else "string" if isinstance(value, str) else "float"
-            choices = {"ExposureAuto": ["Off", "Once", "Continuous"], "GainAuto": ["Off", "Once", "Continuous"],
-                       "TriggerMode": ["Off", "On"], "TriggerSelector": ["FrameStart"], "TriggerSource": ["Software", "Line1"]}
-            result.append(dict(key="camera:"+name, name=name, label=name, kind=kind, value=value,
-                               category="Camera/"+("Trigger" if name.startswith("Trigger") else "Image"),
-                               readable=True, available=True, writable=True, choices=choices.get(name, []),
-                               minimum=16 if name in ("Width", "Height") else 0.1 if name == "AcquisitionFrameRate" else 0,
-                               maximum=640 if name == "Width" else 400 if name == "Height" else 1000000,
-                               increment=2 if kind == "integer" else 0, unit="µs" if name == "ExposureTime" else "",
-                               description="Simulated camera feature", maxLength=64))
-        result.append(dict(key="camera:TriggerSoftware", name="TriggerSoftware", label="Software trigger", kind="command",
-                           category="Camera/Trigger", readable=False, writable=self.values["TriggerMode"] == "On" and self.values["TriggerSource"] == "Software", available=True, value=None))
-        return result
+        return [self.feature("camera:"+name) for name in [*self.values, "TriggerSoftware"]]
     def set_feature(self, key, value=None, execute=False):
         name = key.split(":", 1)[1]
         if execute:
@@ -357,7 +409,8 @@ class SimulatedCamera:
             # Simulation repeats one row; retain the original for snapshots.
             row = b"".join(self.last["pixels"][x*width//target_width*3:x*width//target_width*3+3]
                            for x in range(target_width))
-            return received, dict(self.last, width=target_width, height=target_height, pixels=row*target_height)
+            recording = dict(pixels=self.last["pixels"], width=width, height=height) if self.record_full_resolution else None
+            return received, dict(self.last, width=target_width, height=target_height, pixels=row*target_height, _recording=recording)
         return received, None
     def save(self, path):
         save_json(path, self.values)
@@ -394,13 +447,121 @@ class CameraWorker:
         self.thread = threading.Thread(target=self.run, name="camera-owner", daemon=True)
         self.state = dict(type="snapshot", connected=False, simulated=simulate, serial=self.settings.get("serial", ""),
                           model="", devices=[], acquiring=False, desired=True, status="Starting camera service…",
-                          error="", notice="", fps=0, frames=0, frameAge=None, features=[], featureRevision=0, profiles=[], exports=[],
+                          error="", notice="", fps=0, frames=0, frameAge=None, features=[], featureRevision=0,
+                          featureMode="none", parametersRequested=False, profiles=[], exports=[],
+                          recording=dict(active=False, error=""),
                           previewWidth=preview["width"], previewHeight=preview["height"], previewMaxDimension=MAX_PREVIEW_DIMENSION)
         self.frame = None
         self.sequence = 0
         self.last_frame_time = None
         self.last_metadata = {}
         self.preview_requested = False
+        self.feature_mode = "none"
+        self.advanced_features = None
+        self.recorder = None
+        self.recording_token = ""
+        self.recording_metadata = {}
+        self.restore_path = self.directory / "recording-restore.json"
+        self.recording_original = json.loads(self.restore_path.read_text()) if self.restore_path.exists() else None
+
+    def restore_recording_settings(self):
+        original = self.recording_original
+        if not original or not self.state["connected"] or original["serial"] != self.state["serial"]:
+            return
+        self.backend.stop()
+        self.update(acquiring=False)
+        for key, value in original["values"].items():
+            feature = self.backend.feature(key)
+            if not feature:
+                raise ValueError(f"Cannot restore camera parameter {key}")
+            if feature["value"] != value:
+                self.backend.set_feature(key, validate_value(feature, value))
+        self.update(desired=original["desired"])
+        if original["desired"]:
+            self.backend.start()
+            self.update(acquiring=True)
+        self.restore_path.unlink(missing_ok=True)
+        self.recording_original = None
+
+    def start_recording(self, message):
+        if self.recorder or self.recording_original:
+            raise ValueError("A camera recording or settings restoration is already active")
+        if message.get("simulated") is not self.simulate:
+            raise ValueError("Recipe and camera must use the same simulation mode")
+        token = message.get("token")
+        if not isinstance(token, str) or not re.fullmatch(r"[a-f0-9]{32}", token):
+            raise ValueError("Invalid recipe recording session")
+        exposure = next((f for name in ("ExposureTime", "ExposureTimeAbs")
+                         if (f := self.backend.feature("camera:"+name)) is not None), None)
+        trigger = self.backend.feature("camera:TriggerMode")
+        if not exposure or not trigger or not exposure["readable"] or not trigger["readable"]:
+            raise ValueError("This camera does not expose readable exposure and trigger controls")
+        desired = self.state["desired"]
+        original = dict(serial=self.state["serial"], desired=desired,
+                        values={exposure["key"]: exposure["value"], trigger["key"]: trigger["value"]})
+        self.backend.stop()
+        self.update(acquiring=False)
+        try:
+            overrides = {exposure["key"]: message.get("exposure_time", 100),
+                         trigger["key"]: message.get("trigger_mode", "On")}
+            for key, value in overrides.items():
+                feature = self.backend.feature(key)
+                if not feature or not feature["available"] or not feature["writable"]:
+                    raise ValueError("Recipe imaging requires writable exposure and trigger controls; check camera auto settings")
+                validate_value(feature, value)
+            width, height = (self.backend.feature("camera:"+name) for name in ("Width", "Height"))
+            if not width or not height or not width["readable"] or not height["readable"]:
+                raise ValueError("Cannot read the camera's recording dimensions")
+            directory = self.data / "simulation-files/videos" if self.simulate else self.data / "videos"
+            directory.mkdir(parents=True, exist_ok=True)
+            path = directory / (time.strftime("recipe-%Y%m%d-%H%M%S-")+uuid4().hex[:8]+".mp4")
+            save_json(self.restore_path, original)
+            self.recording_original = original
+            self.recorder = VideoRecorder(path, width["value"], height["value"])
+            self.recording_token = token
+            self.recording_metadata = dict(recipe=message.get("recipe"), serial=self.state["serial"],
+                model=self.state["model"], simulated=self.simulate, overrides=overrides,
+                original=original, startedAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+            for key, value in overrides.items():
+                self.backend.set_feature(key, value)
+            self.backend.record_full_resolution = True
+            self.backend.start()
+            self.update(acquiring=True, recording=dict(active=True, file=path.name, error="", capturedFrames=0))
+            self.refresh()
+        except BaseException:
+            if self.recorder:
+                try:
+                    self.finish_recording("failed")
+                except Exception:
+                    LOG.exception("Could not finish failed recipe recording")
+            elif self.recording_original:
+                self.restore_recording_settings()
+            elif desired:
+                self.backend.start()
+                self.update(acquiring=True)
+            raise
+
+    def finish_recording(self, outcome):
+        recorder, self.recorder = self.recorder, None
+        self.recording_token = ""
+        if self.backend:
+            self.backend.record_full_resolution = False
+        error = ""
+        summary = {}
+        try:
+            if recorder:
+                summary = recorder.close()
+                save_json(recorder.path.with_suffix(".json"), dict(self.recording_metadata, **summary, outcome=outcome))
+        except Exception as exc:
+            error = str(exc)
+        try:
+            self.restore_recording_settings()
+        except Exception as exc:
+            error = (error+"; " if error else "")+"Camera settings restoration failed: "+str(exc)
+        self.update(recording=dict(active=False, **summary, error=error),
+                    notice="Video saved: "+summary["file"] if summary else "")
+        if error:
+            raise ValueError(error)
 
     def profile_directory(self, serial):
         path = self.directory / "profiles" / hashlib.sha256(serial.encode()).hexdigest()[:16]
@@ -448,7 +609,13 @@ class CameraWorker:
         exports = [p.stem for p in sorted(export_dir.glob("*.json"))][:100] if export_dir.exists() else []
         self.update(profiles=profiles, exports=exports)
         if features:
-            self.update(features=self.backend.features() if self.state["connected"] else [])
+            if not self.state["connected"]:
+                self.update(features=[])
+            elif self.feature_mode == "basic":
+                self.update(features=basic_features(self.backend))
+            elif self.feature_mode == "advanced" and self.advanced_features is not None:
+                self.advanced_features = self.backend.features()
+                self.update(features=self.advanced_features)
 
     def disconnect(self):
         try:
@@ -462,11 +629,28 @@ class CameraWorker:
                 self.sequence += 1
                 self.last_frame_time = None
                 self.last_metadata = {}
-            self.update(connected=False, acquiring=False, features=[], fps=0)
+            self.advanced_features = None
+            self.update(connected=False, acquiring=False, features=[], parametersRequested=False, fps=0)
 
     def dispatch(self, message):
         action = message.get("action")
         self.update(error="", notice="")
+        if action == "feature_mode":
+            mode = message.get("mode")
+            if mode not in ("none", "basic", "advanced"):
+                raise ValueError("Invalid camera feature mode")
+            self.feature_mode = mode
+            self.update(features=self.advanced_features or [] if mode == "advanced" else [], featureMode=mode)
+            self.refresh(features=mode == "basic")
+            return
+        if action == "request_parameters":
+            if not self.state["connected"]:
+                raise ValueError("Camera is disconnected")
+            features = self.backend.features()
+            self.advanced_features = features
+            self.feature_mode = "advanced"
+            self.update(features=features, featureMode="advanced", parametersRequested=True)
+            return
         if action == "set_preview":
             preview = validate_preview(message.get("width"), message.get("height"))
             settings = dict(self.settings, preview=preview)
@@ -499,6 +683,9 @@ class CameraWorker:
             return
         if not self.state["connected"]:
             raise ValueError("Camera is disconnected")
+        if self.feature_mode != "advanced" and action in ("set", "execute", "start", "stop", "load_profile"):
+            self.advanced_features = None
+            self.update(parametersRequested=False)
         if action == "reset":
             self.backend.stop()
             self.update(acquiring=False)
@@ -514,8 +701,10 @@ class CameraWorker:
             self.update(desired=action == "start", acquiring=action == "start", status="Waiting for image" if action == "start" else "Acquisition stopped")
         elif action in ("set", "execute"):
             # Refresh before validating: selectors/auto functions alter permissions and ranges.
-            features = {f["key"]: f for f in self.backend.features()}
-            feature = features.get(message.get("key"))
+            key = message.get("key")
+            if not isinstance(key, str) or ":" not in key:
+                raise ValueError("Invalid camera feature key")
+            feature = self.backend.feature(key)
             if not feature or not feature["available"]:
                 raise ValueError("Camera feature is unavailable")
             restart = bool(message.get("restart", False))
@@ -524,8 +713,8 @@ class CameraWorker:
                 self.backend.stop()
                 self.update(acquiring=False)
             try:
-                feature = next(f for f in self.backend.features() if f["key"] == feature["key"])
-                if not feature["writable"]:
+                feature = self.backend.feature(key)
+                if not feature or not feature["available"] or not feature["writable"]:
                     raise ValueError("Feature is read-only; it may require acquisition to stop")
                 if action == "execute" and feature["kind"] != "command":
                     raise ValueError("This feature is not a command")
@@ -620,7 +809,7 @@ class CameraWorker:
                     message = future = None
                 if future is not None and future.set_running_or_notify_cancel():
                     try:
-                        if self.backend is None and message.get("action") != "set_preview":
+                        if self.backend is None and message.get("action") not in ("set_preview", "feature_mode"):
                             raise ValueError("Camera SDK is not installed")
                         self.dispatch(message)
                         future.set_result({})
@@ -628,7 +817,7 @@ class CameraWorker:
                         LOG.warning("Camera request %s failed: %s", message.get("action"), exc)
                         self.update(error=str(exc))
                         # A metadata/read-back error must not close the USB camera.
-                        if message.get("action") != "refresh":
+                        if message.get("action") not in ("refresh", "request_parameters", "feature_mode"):
                             try:
                                 self.refresh()
                             except Exception:
@@ -665,7 +854,7 @@ class CameraWorker:
                                     self.update(acquiring=True)
                                 # Do not walk every GenICam node during acquisition.
                                 # Feature discovery is requested by the settings UI.
-                                self.refresh(features=False)
+                                self.refresh(features=self.feature_mode == "basic")
                             else:
                                 self.update(status="Selected camera is unavailable" if serial else "Connect a Basler USB camera" if not devices else "Select a camera in Settings")
                     except Exception as exc:

@@ -132,7 +132,7 @@ class FirmwareUpdates:
 
         try:
             await asyncio.wait_for(collect(), timeout)
-        except (asyncio.TimeoutError, asyncio.CancelledError):
+        except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
             try:
                 os.killpg(process.pid, signal.SIGTERM)
             except ProcessLookupError:
@@ -147,6 +147,10 @@ class FirmwareUpdates:
                 except ProcessLookupError:
                     pass
                 await process.wait()
+            if isinstance(exc, asyncio.TimeoutError):
+                raise asyncio.TimeoutError(
+                    f"{Path(str(args[0])).name} timed out after {timeout:g} seconds; see the update log."
+                ) from exc
             raise
         if process.returncode:
             raise RuntimeError(f"{Path(str(args[0])).name} exited with code {process.returncode}; see the update log.")
@@ -177,8 +181,11 @@ class FirmwareUpdates:
         commit = await self.runner("git", "-C", self.stage, "rev-parse", "HEAD", timeout=10)
         if not re.fullmatch(r"[0-9a-f]{40,64}", commit):
             raise ValueError("Git did not return a valid firmware commit")
-        self.change(commit=commit, message="Building firmware. The first build may take several minutes…")
-        await self.runner(*self.pio_args(), timeout=1200)
+        self.change(commit=commit, message="Installing dependencies and building firmware. First-time toolchain downloads can be slow; up to two hours allowed…")
+        # PlatformIO installs large toolchains before compiling on the first run.
+        # Keep a generous deadline for slow connections; completed packages persist
+        # outside staging and are reused on retries and subsequent updates.
+        await self.runner(*self.pio_args(), timeout=7200)
         self.require_idle()
         if self.controller.online:
             await self.controller.stop()

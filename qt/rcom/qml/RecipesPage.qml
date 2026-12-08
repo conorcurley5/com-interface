@@ -75,7 +75,7 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         Text { text: root.selected ? root.selected.name : "Your next sequence"; Layout.fillWidth: true; elide: Text.ElideRight; font.pixelSize: 24; font.weight: Font.Medium; color: Theme.text }
-                        ActionButton { text: "Edit"; enabled: Boolean(root.selected) && backend.serviceConnected && !control.data.busy; onClicked: editor.edit(root.selected) }
+                        ActionButton { objectName: "editRecipeButton"; text: "Edit"; enabled: Boolean(root.selected) && backend.serviceConnected && !control.data.busy; onClicked: editor.edit(root.selected) }
                     }
                     Rectangle {
                         visible: control.run.state!=="idle"; Layout.fillWidth: true; height: 62; radius: 8; color: Theme.accentSurface
@@ -114,5 +114,5 @@ Item {
             }
         }
     }
-    RecipeEditor { id: editor; control: root.control }
+    RecipeEditor { id: editor; control: root.control; parent: control.contentItem }
 }

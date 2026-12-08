@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from rcom.camera import BaslerCamera, CameraWorker, SimulatedCamera, preview_size, profile_name, validate_preview, validate_value
+from rcom.camera import BASIC_FEATURES, BaslerCamera, CameraWorker, SimulatedCamera, basic_features, preview_size, profile_name, validate_preview, validate_value
 
 
 class GrabResult:
@@ -156,6 +156,43 @@ class BaslerGrabTests(unittest.TestCase):
         self.assertTrue(self.result.released)
 
 
+class BaslerFeatureTests(unittest.TestCase):
+    def setUp(self):
+        self.backend = BaslerCamera.__new__(BaslerCamera)
+        self.backend.genicam = SimpleNamespace(intfIInteger=1, intfIFloat=2, intfIBoolean=3,
+            intfIEnumeration=4, intfIString=5, intfICommand=6,
+            IsImplemented=lambda n: True, IsReadable=lambda n: True,
+            IsWritable=lambda n: True, IsAvailable=lambda n: True)
+        info = SimpleNamespace(GetPrincipalInterfaceType=lambda: 2, GetDisplayName=lambda: "Exposure time",
+                               GetToolTip=lambda: "Exposure duration")
+        self.node = SimpleNamespace(GetNode=lambda: info, GetValue=lambda: 5000.0,
+                                    GetMin=lambda: 10.0, GetMax=lambda: 1000000.0,
+                                    GetInc=lambda: 0, GetUnit=lambda: "µs")
+        self.reads = []
+        def lookup(name):
+            self.reads.append(name)
+            return self.node if name == "ExposureTime" else None
+        def other_map():
+            self.fail("A named camera parameter must not inspect other maps")
+        self.backend.camera = SimpleNamespace(GetNodeMap=lambda: SimpleNamespace(GetNode=lookup),
+            GetTLNodeMap=other_map, GetStreamGrabberNodeMap=other_map, GetInstantCameraNodeMap=other_map)
+
+    def test_direct_node_read_never_visits_root_or_other_maps(self):
+        feature = self.backend.feature("camera:ExposureTime")
+        self.assertEqual(self.reads, ["ExposureTime"])
+        self.assertEqual(feature["value"], 5000.0)
+        self.assertEqual(feature["maximum"], 1000000.0)
+        self.assertEqual(feature["unit"], "µs")
+        self.assertIsNone(self.backend.feature("camera:Missing"))
+
+    def test_invalid_numeric_metadata_is_unavailable_and_json_safe(self):
+        self.node.GetMax = lambda: float("inf")
+        feature = self.backend.feature("camera:ExposureTime")
+        self.assertFalse(feature["available"])
+        self.assertIsNone(feature["value"])
+        json.dumps(feature, allow_nan=False)
+
+
 def wait_for(predicate, timeout=3):
     deadline = time.monotonic()+timeout
     while time.monotonic() < deadline:
@@ -166,6 +203,26 @@ def wait_for(predicate, timeout=3):
 
 
 class ValidationTests(unittest.TestCase):
+    def test_basic_controls_use_named_nodes_with_aliases_and_unsupported_rows(self):
+        backend = SimulatedCamera()
+        lookup = backend.feature
+        def feature(key):
+            if key == "camera:ExposureTime":
+                return None
+            if key == "camera:ExposureTimeAbs":
+                return dict(lookup("camera:ExposureTime"), key=key, name="ExposureTimeAbs")
+            if key == "camera:ReverseY":
+                return None
+            return lookup(key)
+        with patch.object(backend, "features", side_effect=AssertionError("Full tree must not be read")), \
+                patch.object(backend, "feature", side_effect=feature) as read:
+            features = basic_features(backend)
+        self.assertEqual([f["label"] for f in features], [label for label, _ in BASIC_FEATURES])
+        self.assertEqual(features[0]["key"], "camera:ExposureTimeAbs")
+        self.assertEqual(features[7]["kind"], "unavailable")
+        self.assertFalse(features[7]["available"])
+        self.assertEqual(read.call_count, 12)
+
     def test_preview_bounds_preserve_aspect_ratio_without_upscaling(self):
         for source, bounds, expected in (
                 ((2048, 2048), (1280, 1280), (1280, 1280)),
@@ -219,12 +276,11 @@ class LockingCamera(SimulatedCamera):
         self.running = True
     def stop(self):
         self.running = False
-    def features(self):
-        features = super().features()
-        for feature in features:
-            if feature["name"] == "Width":
-                feature["writable"] = not self.running
-        return features
+    def feature(self, key):
+        feature = super().feature(key)
+        if feature and feature["name"] == "Width":
+            feature["writable"] = not self.running
+        return feature
 
 
 class WorkerTests(unittest.TestCase):
@@ -237,7 +293,7 @@ class WorkerTests(unittest.TestCase):
         self.worker.thread.start()
         self.addCleanup(self.stop)
         wait_for(lambda: self.worker.snapshot()["connected"])
-        self.command("refresh")
+        self.command("request_parameters")
 
     def stop(self):
         self.worker.shutdown.set()
@@ -259,6 +315,46 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(len(frame["pixels"]), frame["width"]*frame["height"]*3)
         state["features"].clear()
         self.assertTrue(self.worker.snapshot()["features"])
+
+    def test_basic_reads_and_writes_never_discover_full_tree(self):
+        with patch.object(self.backend, "features", side_effect=AssertionError("Unexpected full tree read")):
+            self.command("feature_mode", mode="none")
+            self.command("stop")
+            self.command("start")
+            self.command("feature_mode", mode="basic")
+            self.assertEqual(len(self.worker.snapshot()["features"]), 11)
+            self.command("set", key="camera:ExposureTime", value=1234)
+            self.command("set", key="camera:Width", value=320, restart=True)
+            self.command("refresh")
+            self.assertEqual(self.feature("ExposureTime")["value"], 1234)
+            self.assertEqual(self.feature("Width")["value"], 320)
+            self.assertTrue(self.worker.snapshot()["acquiring"])
+            self.command("save_profile", name="Basic settings")
+            self.command("feature_mode", mode="advanced")
+            self.assertFalse(self.worker.snapshot()["parametersRequested"])
+            self.assertEqual(self.worker.snapshot()["features"], [])
+            self.command("refresh")
+            self.assertEqual(self.worker.snapshot()["features"], [])
+
+    def test_advanced_discovery_requires_request_and_resets_on_reconnect(self):
+        self.command("feature_mode", mode="basic")
+        self.command("set", key="camera:Gain", value=2)
+        with patch.object(self.backend, "features", wraps=self.backend.features) as discover:
+            self.command("feature_mode", mode="advanced")
+            self.assertFalse(self.worker.snapshot()["features"])
+            discover.assert_not_called()
+            self.command("request_parameters")
+            discover.assert_called_once()
+            self.assertTrue(self.worker.snapshot()["parametersRequested"])
+            self.assertTrue(any(f["name"] == "DeviceUserID" for f in self.worker.snapshot()["features"]))
+            self.command("stop")
+            discover.reset_mock()
+            self.command("reconnect")
+            wait_for(lambda: self.worker.snapshot()["connected"], timeout=4)
+            self.command("feature_mode", mode="advanced")
+            discover.assert_not_called()
+            self.assertFalse(self.worker.snapshot()["parametersRequested"])
+            self.assertFalse(self.worker.snapshot()["features"])
 
     def test_read_only_setting_requires_explicit_acquisition_restart(self):
         self.assertFalse(self.feature("Width")["writable"])
@@ -469,6 +565,9 @@ class MissingSDKTests(unittest.TestCase):
                 wait_for(lambda: "unavailable" in worker.snapshot()["status"])
                 self.assertFalse(worker.snapshot()["connected"])
                 self.assertTrue(worker.thread.is_alive())
+                worker.submit(dict(action="feature_mode", mode="none")).result(2)
+                worker.submit(dict(action="feature_mode", mode="basic")).result(2)
+                self.assertEqual(worker.snapshot()["features"], [])
                 worker.submit(dict(action="set_preview", width=1280, height=1280)).result(2)
                 self.assertEqual(worker.snapshot()["previewWidth"], 1280)
                 with self.assertRaisesRegex(ValueError, "not installed"):

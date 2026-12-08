@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "components"
 
-Popup {
+Rectangle {
     id: root
     objectName: "recipeEditor"
     required property var control
@@ -12,18 +12,18 @@ Popup {
     property string recipeName: "Untitled recipe"
     property var steps: []
     property bool saving: false
-    width: Math.min(1100, Overlay.overlay.width-36)
-    height: Math.min(680, Overlay.overlay.height-120)
-    x: (Overlay.overlay.width-width)/2
-    y: 16
-    padding: 24; modal: true; dim: true; closePolicy: Popup.CloseOnEscape
-    background: Rectangle { color: Theme.surface; radius: 16; border.color: Theme.line }
-    onOpened: control.editorOpen=true
-    onClosed: { control.editorOpen=false; keyboard.close() }
+    property var imaging: null
+    anchors.fill: parent
+    visible: false
+    color: Theme.background
+    z: 2
+    function open() { visible=true; control.editorOpen=true }
+    function close() { visible=false; control.editorOpen=false; keyboard.close(); addMenu.close(); optionsMenu.close() }
     Connections { target: control; function onCloseDialogs() { root.close() } }
     function edit(recipe) {
         recipeId=recipe ? recipe.id : ""; recipeName=recipe ? recipe.name : "Untitled recipe"
         steps=recipe ? JSON.parse(JSON.stringify(recipe.steps)) : [newStep("speed")]
+        imaging=recipe && recipe.imaging ? JSON.parse(JSON.stringify(recipe.imaging)) : null
         saving=false; open()
     }
     function update(index, key, value) {
@@ -56,23 +56,63 @@ Popup {
         function onMessage(text,error) { if(error) root.saving=false }
     }
     ColumnLayout {
-        anchors.fill: parent; spacing: 16
+        anchors.fill: parent; anchors.margins: 24; spacing: 16
         RowLayout {
             Layout.fillWidth: true
             Text { text: root.recipeId ? "Edit recipe" : "New recipe"; color: Theme.text; font.pixelSize: 25; font.weight: Font.Medium }
             Item { Layout.fillWidth: true }
             Text { text: root.steps.length+" / 100 steps"; color: Theme.muted; font.pixelSize: 14 }
         }
-        TouchField { objectName: "recipeNameField"; Layout.fillWidth: true; value: root.recipeName; unit: "tap to rename"; enabled: !root.saving; onClicked: { keyboard.value=root.recipeName; keyboard.applyValue=function(value){root.recipeName=value}; keyboard.open() } }
-        RowLayout { Layout.fillWidth: true; spacing: 8
-            Text { text: "ADD STEP"; color: Theme.muted; font.pixelSize: 12; Layout.rightMargin: 8 }
-            Repeater {
-                model: [{kind:"speed",label:"+ Speed"},{kind:"position",label:"+ Position"},{kind:"wait",label:"+ Wait"},{kind:"stop",label:"+ Stop"}]
-                ActionButton { required property var modelData; objectName: "addRecipeStep_"+modelData.kind; text: modelData.label; Layout.fillWidth: true; enabled: root.steps.length<100 && !root.saving; onClicked: root.add(modelData.kind) }
+        RowLayout {
+            Layout.fillWidth: true; spacing: 10
+            TouchField { objectName: "recipeNameField"; Layout.fillWidth: true; Layout.minimumWidth: 200; value: root.recipeName; unit: "tap to rename"; enabled: !root.saving; onClicked: { keyboard.value=root.recipeName; keyboard.applyValue=function(value){root.recipeName=value}; keyboard.open() } }
+            ActionButton {
+                id: addButton; objectName: "addRecipeStepButton"; text: "Add Step  ▾"; enabled: root.steps.length<100 && !root.saving
+                onClicked: addMenu.open()
+                Menu {
+                    id: addMenu; y: addButton.height; width: addButton.width
+                    Repeater {
+                        model: [{kind:"speed",label:"Speed"},{kind:"position",label:"Position"},{kind:"wait",label:"Wait"},{kind:"stop",label:"Stop"}]
+                        MenuItem { required property var modelData; objectName: "addRecipeStep_"+modelData.kind; text: modelData.label; implicitHeight: 52; onTriggered: root.add(modelData.kind) }
+                    }
+                }
+            }
+            ActionButton {
+                id: optionsButton; objectName: "recipeOptionsButton"; text: "Options  ▾"; enabled: !root.saving
+                onClicked: optionsMenu.open()
+                Menu {
+                    id: optionsMenu; y: optionsButton.height; width: optionsButton.width
+                    MenuItem { objectName: "recipeImagingOption"; text: "Imaging"; implicitHeight: 52; enabled: root.imaging===null; onTriggered: root.imaging={trigger_mode:"On",exposure_time:100} }
+                }
             }
         }
         ListView {
             id: stepList
+            objectName: "recipeStepList"
+            header: ColumnLayout {
+                width: stepList.width; spacing: 14
+                Rectangle {
+                    objectName: "recipeImagingPanel"; visible: root.imaging!==null
+                    Layout.fillWidth: true; implicitHeight: imagingBody.implicitHeight+24; radius: 9; color: Theme.inset
+                    ColumnLayout {
+                        id: imagingBody; anchors.fill: parent; anchors.margins: 12; spacing: 10
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text { text: "Imaging"; color: Theme.text; font.pixelSize: 18; Layout.fillWidth: true }
+                            ActionButton { objectName: "removeRecipeImaging"; text: "×"; destructive: true; implicitWidth: 50; enabled: !root.saving; onClicked: root.imaging=null }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true; spacing: 16
+                            Text { text: "Trigger mode"; color: Theme.muted; font.pixelSize: 14 }
+                            ComboBox { objectName: "recipeImagingTriggerMode"; Layout.fillWidth: true; implicitHeight: 50; model: ["On","Off"]; currentIndex: root.imaging && root.imaging.trigger_mode==="Off" ? 1 : 0; enabled: !root.saving; onActivated: root.imaging=Object.assign({},root.imaging,{trigger_mode:model[currentIndex]}) }
+                            Text { text: "Exposure time"; color: Theme.muted; font.pixelSize: 14 }
+                            TouchField { objectName: "recipeImagingExposure"; Layout.fillWidth: true; implicitHeight: 50; valuePixelSize: 22; value: String(root.imaging ? root.imaging.exposure_time : 100); unit: "µs"; enabled: !root.saving; onClicked: control.number("Exposure time (µs)",root.imaging.exposure_time,0.1,1000000000,false,function(value){root.imaging=Object.assign({},root.imaging,{exposure_time:value})}) }
+                        }
+                        Text { Layout.fillWidth: true; text: "Record a full-resolution video throughout the recipe. Other camera settings are retained; trigger mode and exposure are restored afterwards."; color: Theme.muted; font.pixelSize: 13; wrapMode: Text.WordWrap }
+                    }
+                }
+                Rectangle { visible: root.imaging!==null; Layout.fillWidth: true; implicitHeight: 1; color: Theme.line }
+            }
             Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 10
             model: root.steps
             ScrollBar.vertical: ScrollBar { }
@@ -139,13 +179,13 @@ Popup {
                 }
             }
         }
-        Text { text: "Speed steps hold after reaching the target, then stop. Position steps wait for arrival. A verified stop ends every run."; color: Theme.muted; font.pixelSize: 13; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+        Text { text: "Speed steps transition directly to the next speed. Wait stops the motor before waiting; position steps wait for arrival. Every run ends with a verified stop."; color: Theme.muted; font.pixelSize: 13; Layout.fillWidth: true; wrapMode: Text.WordWrap }
         RowLayout {
             Layout.fillWidth: true
             ActionButton { objectName: "cancelRecipeButton"; text: "Cancel"; enabled: !root.saving; onClicked: root.close() }
             Item { Layout.fillWidth: true }
             ActionButton { objectName: "saveRecipeButton"; text: root.saving ? "Saving…" : "Save recipe"; primary: true; enabled: backend.serviceConnected && !control.data.busy && root.steps.length>0 && !root.saving
-                onClicked: { root.saving=true; var recipe={name:root.recipeName,steps:root.steps}; if(root.recipeId) recipe.id=root.recipeId; control.send("save_recipe",{recipe:recipe}) }
+                onClicked: { root.saving=true; var recipe={name:root.recipeName,steps:root.steps}; if(root.imaging!==null) recipe.imaging=root.imaging; if(root.recipeId) recipe.id=root.recipeId; control.send("save_recipe",{recipe:recipe}) }
             }
         }
     }

@@ -24,7 +24,7 @@ from PySide6.QtTest import QTest
 
 from rcom.config import Config
 from rcom.recipes import validate_recipe
-from rcom.camera import SimulatedCamera
+from rcom.camera import SimulatedCamera, basic_features
 from rcom.camera_gui import CameraBridge, CameraImages
 
 
@@ -129,17 +129,23 @@ class CameraFixture(QObject):
         self.preview_changes = []
         self.source = "image://camera/fixture"
         self.preview_width, self.preview_height = 640, 400
+        self.feature_mode = "none"
+        self.parameters_requested = False
+        self.feature_modes = []
 
     @Property("QVariantMap", notify=changed)
     def stateData(self):
         return dict(serviceConnected=True, connected=True, acquiring=True, simulated=True, busy=False,
                     status="Acquiring", model="Simulated camera", serial="SIMULATED", fps=20, frameAge=0.1,
                     devices=self.camera.devices(), profiles=[dict(name="Lab", startup=True)], exports=["Lab"],
-                    previewWidth=self.preview_width, previewHeight=self.preview_height, previewMaxDimension=4096)
+                    previewWidth=self.preview_width, previewHeight=self.preview_height, previewMaxDimension=4096,
+                    featureMode=self.feature_mode, parametersRequested=self.parameters_requested)
 
     @Property("QVariantList", notify=featuresChanged)
     def featuresData(self):
-        return self.camera.features()
+        if self.feature_mode == "basic":
+            return basic_features(self.camera)
+        return self.camera.features() if self.feature_mode == "advanced" and self.parameters_requested else []
 
     @Property("QVariantList", notify=changed)
     def devicesData(self):
@@ -166,9 +172,12 @@ class CameraFixture(QObject):
         self.preview = value
         self.preview_changes.append(value)
 
-    @Slot(bool)
-    def setFeaturesActive(self, value):
-        pass
+    @Slot(str)
+    def setFeaturesMode(self, value):
+        self.feature_mode = value
+        self.feature_modes.append(value)
+        self.changed.emit()
+        self.featuresChanged.emit()
 
     @Slot(str, str)
     def command(self, action, payload):
@@ -177,6 +186,10 @@ class CameraFixture(QObject):
         if action == "set_preview":
             self.preview_width, self.preview_height = fields["width"], fields["height"]
             self.changed.emit()
+        elif action == "request_parameters":
+            self.parameters_requested = True
+            self.changed.emit()
+            self.featuresChanged.emit()
 
 
 warnings=[]
@@ -606,8 +619,10 @@ def main():
     QTest.qWait(30)
     assert not control("serialPortChoice").property("enabled")
     assert backend.data["config"]["port"]=="/dev/serial/by-id/usb-ESP32-controller"
-    click("settingsItem_preview")
-    assert control("settingsPageTitle").property("text")=="Camera"
+    click("settingsSection_camera")
+    click("settingsItem_camera_frontend")
+    assert control("settingsPageTitle").property("text")=="Frontend"
+    assert camera.feature_mode=="none"
     recipe_number("cameraPreviewWidth", 1280)
     recipe_number("cameraPreviewHeight", 1280)
     click("cameraPreviewApply")
@@ -617,6 +632,7 @@ def main():
     click("cameraPreviewDiscard")
     assert control("cameraPreviewWidth").property("value")=="1280"
     screenshot("settings-camera-preview")
+    click("settingsSection_instrument")
     click("settingsItem_software")
     assert control("settingsPageTitle").property("text")=="Software update"
     for speed in (-3, 3):
@@ -795,7 +811,7 @@ def main():
     window.resize(1024,600)
     click("nav3")
     click("settingsSection_instrument")
-    for category in ("connection","motion","position","homing","preview","software","firmware"):
+    for category in ("connection","motion","position","homing","software","firmware"):
         click("settingsItem_"+category)
         screenshot("settings-compact-"+category)
     click("settingsSection_network")
@@ -832,9 +848,22 @@ def main():
     click("cancelRecipeButton")
     click("nav3")
     click("settingsSection_camera")
-    for category in ("camera_connection","camera_image","camera_acquisition","camera_trigger","camera_profiles","camera_advanced"):
+    for category in ("camera_connection","camera_frontend","camera_basic","camera_profiles","camera_advanced"):
         click("settingsItem_"+category)
         screenshot("settings-compact-"+category)
+        if category=="camera_basic":
+            assert camera.feature_mode=="basic"
+            assert control("cameraFeatureList").property("count")==11
+        elif category!="camera_advanced":
+            assert camera.feature_mode=="none"
+    assert not camera.parameters_requested
+    assert control("cameraFeatureList").property("count")==0
+    click("cameraRequestParameters")
+    assert camera.actions[-1][0]=="request_parameters"
+    assert control("cameraParameterClasses").property("count")==2
+    click("cameraClass_Trigger")
+    assert control("cameraFeatureList").property("count")==4
+    screenshot("settings-compact-camera-advanced-requested")
     assert control("cameraFeatureList").property("count")>0
     click("nav0")
     backend.connected=False

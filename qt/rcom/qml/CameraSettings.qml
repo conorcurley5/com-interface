@@ -9,6 +9,7 @@ Panel {
     property string category: "camera_connection"
     readonly property var state: control.cameraState
     readonly property bool working: !state.serviceConnected || Boolean(state.busy)
+    readonly property string featureMode: state.featureMode || "none"
     property string search: ""
     property bool restartAcquisition: false
     readonly property var profiles: cameraBackend.profilesData
@@ -17,25 +18,44 @@ Panel {
     readonly property string selectedExport: importSelector.currentIndex>=0 && importSelector.currentIndex<root.exports.length ? root.exports[importSelector.currentIndex] : ""
     property bool ready: false
     property var filtered: []
+    property var parameterClasses: []
+    property string selectedClass: ""
+    function parameterClass(feature) {
+        return (feature.category || "Other").split("/").pop().trim() || "Other"
+    }
+    function syncFeatureMode() {
+        if(!ready) return
+        cameraBackend.setFeaturesMode(visible && category==="camera_basic" ? "basic" : visible && category==="camera_advanced" ? "advanced" : "none")
+    }
     function refreshFeatures(resetPosition) {
         if(!ready) return
         var previousY=resetPosition ? 0 : featureList.contentY
-        filtered=cameraBackend.featuresData.filter(function(f) {
-        if(root.category==="camera_advanced") return !root.search || (f.name+" "+f.label+" "+f.category+" "+(f.description || "")).toLowerCase().indexOf(root.search.toLowerCase())>=0
-        if(f.key.indexOf("camera:")!==0) return false
-        if(root.category==="camera_image") return /Exposure|Gain|Gamma|Balance|BlackLevel|Brightness|Contrast|Saturation|Hue|Color|LUT|LightSource/i.test(f.name)
-        if(root.category==="camera_acquisition") return /Width|Height|Offset|Binning|Decimation|PixelFormat|AcquisitionFrame|ResultingFrame|Reverse|SensorReadout/i.test(f.name)
-        if(root.category==="camera_trigger") return /Trigger|Line|UserOutput|ExposureMode|Timer|Counter|Delay|Strobe/i.test(f.name)
-        return false
+        var features=cameraBackend.featuresData
+        var classes=[]
+        if(root.category==="camera_advanced" && root.state.featureMode==="advanced") {
+            features.forEach(function(f) {var name=parameterClass(f);if(classes.indexOf(name)<0) classes.push(name)})
+            classes.sort(function(a,b){return a.localeCompare(b)})
+        }
+        parameterClasses=classes
+        if(classes.indexOf(selectedClass)<0) selectedClass=classes.length ? classes[0] : ""
+        filtered=features.filter(function(f) {
+            if(root.category==="camera_basic") return root.state.featureMode==="basic"
+            if(root.category!=="camera_advanced" || root.state.featureMode!=="advanced") return false
+            return parameterClass(f)===root.selectedClass && (!root.search || (f.name+" "+f.label+" "+(f.description || "")).toLowerCase().indexOf(root.search.toLowerCase())>=0)
         })
         Qt.callLater(function(){featureList.contentY=Math.max(0,Math.min(previousY,featureList.contentHeight-featureList.height))})
     }
-    Component.onCompleted: {ready=true;refreshFeatures(true);cameraBackend.setFeaturesActive(visible)}
-    onVisibleChanged: {if(ready) {cameraBackend.setFeaturesActive(visible);if(visible) refreshFeatures(true)}}
-    Component.onDestruction: {if(cameraBackend) cameraBackend.setFeaturesActive(false)}
-    onCategoryChanged: refreshFeatures(true)
+    Component.onCompleted: {ready=true;syncFeatureMode();refreshFeatures(true)}
+    onVisibleChanged: {if(ready) {syncFeatureMode();if(visible) refreshFeatures(true)}}
+    Component.onDestruction: {if(cameraBackend) cameraBackend.setFeaturesMode("none")}
+    onCategoryChanged: {syncFeatureMode();refreshFeatures(true)}
     onSearchChanged: refreshFeatures(true)
-    Connections { target: cameraBackend; function onFeaturesChanged() {if(root.visible) root.refreshFeatures(false)} }
+    onSelectedClassChanged: refreshFeatures(true)
+    onFeatureModeChanged: refreshFeatures(false)
+    Connections {
+        target: cameraBackend
+        function onFeaturesChanged() {if(root.visible) root.refreshFeatures(false)}
+    }
     function editFeature(feature, value) {
         var request={key:feature.key,value:value,restart:root.restartAcquisition}
         if(root.restartAcquisition && root.state.acquiring)
@@ -60,7 +80,7 @@ Panel {
                     ActionButton { objectName: "cameraReconnectButton"; text: "Reconnect"; enabled: !root.working; onClicked: control.cameraSend("reconnect") }
                     ActionButton { text: root.state.acquiring ? "Stop acquisition" : "Start acquisition"; enabled: !root.working && Boolean(root.state.connected); onClicked: control.cameraSend(root.state.acquiring ? "stop" : "start") }
                 }
-                ActionButton { text: "Reset camera hardware"; visible: cameraBackend.featuresData.some(function(f){return f.name==="DeviceReset" && f.available}); enabled: !root.working && Boolean(root.state.connected); onClicked: control.confirm("Reset camera hardware?", "Interrupt acquisition and reset the USB camera. The app will reconnect and reapply its startup profile.", "Reset camera",function(){control.cameraSend("reset")}) }
+                ActionButton { text: "Reset camera hardware"; visible: !root.state.simulated; enabled: !root.working && Boolean(root.state.connected); onClicked: control.confirm("Reset camera hardware?", "Interrupt acquisition and reset the USB camera. The app will reconnect and reapply its startup profile.", "Reset camera",function(){control.cameraSend("reset")}) }
                 Text { Layout.fillWidth: true; text: "Firmware and device information are available in Advanced. Camera configuration is read back after each change. Use Profiles to restore settings after reconnecting."; color: Theme.muted; wrapMode: Text.WordWrap; font.pixelSize: 14 }
             }
         }
@@ -85,54 +105,80 @@ Panel {
             }
         }
         ColumnLayout {
-            visible: root.category!=="camera_connection" && root.category!=="camera_profiles"; Layout.fillWidth: true; Layout.fillHeight: true; spacing: 10
+            visible: root.category==="camera_basic" || root.category==="camera_advanced"; Layout.fillWidth: true; Layout.fillHeight: true; spacing: 10
             RowLayout {
                 Layout.fillWidth: true
-                TouchField { objectName: "cameraFeatureSearch"; visible: root.category==="camera_advanced"; Layout.fillWidth: true; implicitHeight: 46; value: root.search || "Search all camera features"; onClicked: control.textEntry("Search camera features",root.search,80,false,function(value){root.search=value},true) }
+                ActionButton { objectName: "cameraRequestParameters"; visible: root.category==="camera_advanced"; text: "Request parameters"; primary: true; enabled: !root.working && Boolean(root.state.connected); onClicked: control.cameraSend("request_parameters") }
+                TouchField { objectName: "cameraFeatureSearch"; visible: root.category==="camera_advanced" && root.parameterClasses.length>0; Layout.fillWidth: true; implicitHeight: 46; value: root.search || "Search this class"; onClicked: control.textEntry("Search this parameter class",root.search,80,false,function(value){root.search=value},true) }
                 ActionButton { text: "Clear"; visible: root.category==="camera_advanced" && Boolean(root.search); onClicked: root.search="" }
-                ActionButton { text: "Refresh"; enabled: !root.working; onClicked: control.cameraSend("refresh") }
+                ActionButton { objectName: "cameraBasicRefresh"; text: "Refresh values"; visible: root.category==="camera_basic"; enabled: !root.working && Boolean(root.state.connected); onClicked: control.cameraSend("refresh") }
             }
             CheckBox { text: "Stop and restart acquisition when applying changes"; checked: root.restartAcquisition; onToggled: root.restartAcquisition=checked; palette.windowText: Theme.text; Layout.fillWidth: true }
-            Text { Layout.fillWidth: true; visible: root.category==="camera_trigger"; text: "For continuous imaging, disable the relevant triggers. For external triggering, configure the selector, source and edge before enabling it. The camera waits for hardware signals; the app does not generate precise strobe timing."; color: Theme.muted; font.pixelSize: 13; wrapMode: Text.WordWrap }
-            Text { visible: !root.filtered.length; text: root.state.connected ? "No matching features on this camera." : "Connect a camera to view its features."; color: Theme.muted; font.pixelSize: 15 }
-            ListView {
-                id: featureList
-                objectName: "cameraFeatureList"
-                Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 10
-                model: root.filtered
-                ScrollBar.vertical: ScrollBar { }
-                delegate: Rectangle {
-                    id: featureRow
-                    required property var modelData
-                    width: ListView.view.width; height: featureBody.implicitHeight+24; radius: 8; color: Theme.background
-                    readonly property bool editable: !root.working && modelData.available && (modelData.writable || (root.restartAcquisition && root.state.acquiring && modelData.kind!=="command"))
-                    ColumnLayout {
-                        id: featureBody; anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 12; spacing: 7
-                        Text { text: featureRow.modelData.category+" · "+featureRow.modelData.name; color: Theme.muted; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-                        RowLayout {
-                            Layout.fillWidth: true; spacing: 12
-                            Text { text: featureRow.modelData.label; color: Theme.text; font.pixelSize: 16; Layout.fillWidth: true; wrapMode: Text.WordWrap }
-                            Switch { visible: featureRow.modelData.kind==="boolean"; checked: Boolean(featureRow.modelData.value); enabled: featureRow.editable; onClicked: root.editFeature(featureRow.modelData,checked) }
-                            ComboBox { visible: featureRow.modelData.kind==="enum"; Layout.preferredWidth: 230; implicitHeight: 46; model: featureRow.modelData.choices || []; currentIndex: model.indexOf(featureRow.modelData.value); enabled: featureRow.editable; onActivated: root.editFeature(featureRow.modelData,model[currentIndex]) }
-                            ActionButton { visible: featureRow.modelData.kind==="command"; text: "Execute"; implicitHeight: 46; enabled: featureRow.editable; onClicked: {
-                                var key=featureRow.modelData.key
-                                if(featureRow.modelData.name==="TriggerSoftware") control.cameraSend("execute",{key:key})
-                                else control.confirm("Execute camera command?",featureRow.modelData.label,"Execute",function(){control.cameraSend("execute",{key:key})})
-                            } }
-                            TouchField {
-                                visible: ["integer","float","string"].indexOf(featureRow.modelData.kind)>=0
-                                Layout.preferredWidth: 230; implicitHeight: 46
-                                value: featureRow.modelData.value===null ? "Unavailable" : String(featureRow.modelData.value)
-                                unit: featureRow.modelData.unit || ""; enabled: featureRow.editable
-                                onClicked: {
-                                    var feature=featureRow.modelData
-                                    if(feature.largeInteger) control.textEntry(feature.label,String(feature.value || "0"),21,false,function(value){root.editFeature(feature,value)})
-                                    else if(feature.kind==="string") control.textEntry(feature.label,String(feature.value || ""),Math.min(feature.maxLength || 1024,1024),false,function(value){root.editFeature(feature,value)},true)
-                                    else control.number(feature.label,Number(feature.value || 0),Math.max(feature.minimum,-9007199254740991),Math.min(feature.maximum,9007199254740991),feature.kind==="integer",function(value){root.editFeature(feature,value)})
+            Text { Layout.fillWidth: true; visible: root.category==="camera_advanced" && !root.state.parametersRequested; text: "Request parameters to load the camera’s parameter classes and settings."; color: Theme.muted; font.pixelSize: 14; wrapMode: Text.WordWrap }
+            RowLayout {
+                Layout.fillWidth: true; Layout.fillHeight: true; spacing: 12
+                ListView {
+                    id: classList
+                    objectName: "cameraParameterClasses"
+                    visible: root.category==="camera_advanced" && root.parameterClasses.length>0
+                    Layout.preferredWidth: 180; Layout.fillHeight: true; clip: true; spacing: 4
+                    model: root.parameterClasses
+                    ScrollBar.vertical: ScrollBar { }
+                    delegate: Button {
+                        id: classButton
+                        required property string modelData
+                        objectName: "cameraClass_"+modelData
+                        width: ListView.view.width; implicitHeight: Math.max(46,contentItem.implicitHeight+20)
+                        onClicked: root.selectedClass=modelData
+                        background: Rectangle { radius: 7; color: root.selectedClass===classButton.modelData ? Theme.accentSurface : classButton.down ? Theme.raised : Theme.background }
+                        contentItem: Text { text: classButton.modelData; color: root.selectedClass===classButton.modelData ? Theme.text : Theme.muted; font.pixelSize: 14; wrapMode: Text.WordWrap; verticalAlignment: Text.AlignVCenter }
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true; Layout.fillHeight: true; spacing: 8
+                    Text { visible: root.category==="camera_advanced" && Boolean(root.selectedClass); text: root.selectedClass; color: Theme.text; font.pixelSize: 18; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+                    Text { Layout.fillWidth: true; visible: !root.filtered.length && (root.category==="camera_basic" || root.state.parametersRequested); text: root.state.connected ? "No matching parameters." : "Connect a camera to view its settings."; color: Theme.muted; font.pixelSize: 15; wrapMode: Text.WordWrap }
+                    ListView {
+                        id: featureList
+                        objectName: "cameraFeatureList"
+                        Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 10
+                        model: root.filtered
+                        ScrollBar.vertical: ScrollBar { }
+                        delegate: Rectangle {
+                            id: featureRow
+                            required property var modelData
+                            width: ListView.view.width; height: featureBody.implicitHeight+24; radius: 8; color: Theme.background
+                            readonly property bool editable: !root.working && modelData.available && (modelData.writable || (root.restartAcquisition && root.state.acquiring && modelData.kind!=="command"))
+                            ColumnLayout {
+                                id: featureBody; anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 12; spacing: 7
+                                Text { visible: root.category==="camera_advanced"; text: featureRow.modelData.category+" · "+featureRow.modelData.name; color: Theme.muted; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 12
+                                    Text { text: featureRow.modelData.label; color: Theme.text; font.pixelSize: 16; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+                                    Text { visible: featureRow.modelData.kind==="unavailable"; text: "Unavailable"; color: Theme.muted; font.pixelSize: 14 }
+                                    Switch { visible: featureRow.modelData.kind==="boolean"; checked: Boolean(featureRow.modelData.value); enabled: featureRow.editable; onClicked: root.editFeature(featureRow.modelData,checked) }
+                                    ComboBox { visible: featureRow.modelData.kind==="enum"; Layout.preferredWidth: 230; implicitHeight: 46; model: featureRow.modelData.choices || []; currentIndex: model.indexOf(featureRow.modelData.value); enabled: featureRow.editable; onActivated: root.editFeature(featureRow.modelData,model[currentIndex]) }
+                                    ActionButton { visible: featureRow.modelData.kind==="command"; text: "Execute"; implicitHeight: 46; enabled: featureRow.editable; onClicked: {
+                                        var key=featureRow.modelData.key
+                                        if(featureRow.modelData.name==="TriggerSoftware") control.cameraSend("execute",{key:key})
+                                        else control.confirm("Execute camera command?",featureRow.modelData.label,"Execute",function(){control.cameraSend("execute",{key:key})})
+                                    } }
+                                    TouchField {
+                                        visible: ["integer","float","string"].indexOf(featureRow.modelData.kind)>=0
+                                        Layout.preferredWidth: 230; implicitHeight: 46
+                                        value: featureRow.modelData.value===null ? "Unavailable" : String(featureRow.modelData.value)
+                                        unit: featureRow.modelData.unit || ""; enabled: featureRow.editable
+                                        onClicked: {
+                                            var feature=featureRow.modelData
+                                            if(feature.largeInteger) control.textEntry(feature.label,String(feature.value || "0"),21,false,function(value){root.editFeature(feature,value)})
+                                            else if(feature.kind==="string") control.textEntry(feature.label,String(feature.value || ""),Math.min(feature.maxLength || 1024,1024),false,function(value){root.editFeature(feature,value)},true)
+                                            else control.number(feature.label,Number(feature.value || 0),Math.max(feature.minimum,-9007199254740991),Math.min(feature.maximum,9007199254740991),feature.kind==="integer",function(value){root.editFeature(feature,value)})
+                                        }
+                                    }
                                 }
+                                Text { text: (featureRow.modelData.description || "")+(!featureRow.modelData.writable ? " · Read-only in the current camera state" : "")+(featureRow.modelData.increment ? " · Step "+featureRow.modelData.increment : ""); visible: Boolean(text); color: Theme.muted; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
                             }
                         }
-                        Text { text: (featureRow.modelData.description || "")+(!featureRow.modelData.writable ? " · Read-only in the current camera state" : "")+(featureRow.modelData.increment ? " · Step "+featureRow.modelData.increment : ""); visible: Boolean(text); color: Theme.muted; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
                     }
                 }
             }

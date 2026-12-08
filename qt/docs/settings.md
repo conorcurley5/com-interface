@@ -5,11 +5,11 @@ sections and child categories. The selected category's controls appear on the ri
 
 | Section | Categories |
 | --- | --- |
-| Instrument | Connection, Motion, Position, Homing |
+| Instrument | Connection, Motion, Position, Homing, Software update, Module firmware |
 | Network | Wi-Fi, Connection status |
 | Display | Brightness, Idle dimming, Screen |
 | Activity | Drive health, Event log |
-| Camera | Connection, Image, Acquisition, Trigger & I/O, Profiles, Advanced |
+| Camera | Connection, Frontend, Basic, Profiles, Advanced |
 
 Main navigation uses sliders, route, hard-drive and settings icons; the
 notifications control uses a bell. Section icons are computer (Instrument), Wi-Fi

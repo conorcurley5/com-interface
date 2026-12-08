@@ -279,7 +279,8 @@ Connection recovery is available on Control and in notifications.
 
 **Control → Camera** displays the optional Basler USB live feed, an enlarged view
 and full-resolution TIFF snapshots. **Settings → Camera** offers connection,
-image, acquisition, trigger/I/O, profiles and a searchable advanced feature tree.
+Frontend preview settings, fixed Basic controls, profiles and Advanced parameters
+loaded explicitly with Request parameters and grouped by class.
 The independent `rcom-camera` process owns acquisition. See [Camera setup](docs/camera.md)
 for the one-time SDK/USB/service installation and simulator commands. Existing
 installations continue working without the SDK.

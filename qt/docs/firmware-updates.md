@@ -9,7 +9,9 @@ module connected to the Raspberry Pi, separately from the Qt application update.
    the serial connection is released. A failed Stop blocks preparation.
 2. The Pi downloads the configured GitHub branch into
    `/var/lib/rcom/firmware/staging`, then builds it using PlatformIO CLI. The first
-   build downloads toolchains and libraries and can take several minutes. Build
+   build downloads large toolchains and libraries; preparation allows up to two
+   hours for slow connections and compilation. Completed packages are reused
+   on retries and later updates; an unfinished download may need to restart. Build
    failure leaves the normal serial connection available and releases the lock.
 3. When prompted, **press and hold RST + BOOT together, release RST first while
    keeping BOOT held, then release BOOT**. RCOM has now closed its serial handle
@@ -82,8 +84,9 @@ The commands use fixed argument arrays, an explicit environment and upload port:
 ```
 
 The selected port may differ from this example. Source is not refetched between
-build and upload. Download, build and upload have limits of 3, 20 and 5 minutes,
-respectively. Timeouts/shutdown terminate the entire compiler/uploader process
+build and upload. Source download, dependency installation/build and upload have
+limits of 3 minutes, 2 hours and 5 minutes, respectively. Timeout errors identify
+the command and its time limit. Timeouts/shutdown terminate the entire compiler/uploader process
 group before releasing ownership. The UI shows bounded command output; session
 state and the last uploaded Git commit are saved in
 `/var/lib/rcom/firmware/status.json`.

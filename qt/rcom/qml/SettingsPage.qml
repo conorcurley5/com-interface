@@ -10,11 +10,11 @@ Item {
     property string expandedSection: "instrument"
     property var selection: ({instrument:"connection",network:"wifi",display:"brightness",activity:"health",camera:"camera_connection"})
     readonly property var sections: [
-        {key:"instrument",label:"Instrument",icon:"computer",items:[{key:"connection",label:"Connection"},{key:"motion",label:"Motion"},{key:"position",label:"Position"},{key:"homing",label:"Homing"},{key:"preview",label:"Camera"},{key:"software",label:"Software update"},{key:"firmware",label:"Module firmware"}]},
+        {key:"instrument",label:"Instrument",icon:"computer",items:[{key:"connection",label:"Connection"},{key:"motion",label:"Motion"},{key:"position",label:"Position"},{key:"homing",label:"Homing"},{key:"software",label:"Software update"},{key:"firmware",label:"Module firmware"}]},
         {key:"network",label:"Network",icon:"wifi",items:[{key:"wifi",label:"Wi-Fi"},{key:"network_status",label:"Connection status"}]},
         {key:"display",label:"Display",icon:"monitor",items:[{key:"brightness",label:"Brightness"},{key:"idle",label:"Idle dimming"},{key:"screen",label:"Screen"}]},
         {key:"activity",label:"Activity",icon:"heart",items:[{key:"health",label:"Drive health"},{key:"events",label:"Event log"}]},
-        {key:"camera",label:"Camera",icon:"camera",items:[{key:"camera_connection",label:"Connection"},{key:"camera_image",label:"Image"},{key:"camera_acquisition",label:"Acquisition"},{key:"camera_trigger",label:"Trigger & I/O"},{key:"camera_profiles",label:"Profiles"},{key:"camera_advanced",label:"Advanced"}]}
+        {key:"camera",label:"Camera",icon:"camera",items:[{key:"camera_connection",label:"Connection"},{key:"camera_frontend",label:"Frontend"},{key:"camera_basic",label:"Basic"},{key:"camera_profiles",label:"Profiles"},{key:"camera_advanced",label:"Advanced"}]}
     ]
     readonly property int sectionIndex: sections.findIndex(function(s){return s.key===root.section})
     readonly property var currentSection: sections[sectionIndex]
@@ -97,9 +97,8 @@ Item {
                 StackLayout {
                     Layout.fillWidth: true; Layout.fillHeight: true; currentIndex: root.sectionIndex
                     StackLayout {
-                        currentIndex: root.selection.instrument==="firmware" ? 3 : root.selection.instrument==="software" ? 2 : root.selection.instrument==="preview" ? 1 : 0
-                        InstrumentSettings { control: root.control; category: ["preview","software","firmware"].indexOf(root.selection.instrument)>=0 ? "connection" : root.selection.instrument }
-                        CameraPreviewSettings { control: root.control }
+                        currentIndex: root.selection.instrument==="firmware" ? 2 : root.selection.instrument==="software" ? 1 : 0
+                        InstrumentSettings { control: root.control; category: ["software","firmware"].indexOf(root.selection.instrument)>=0 ? "connection" : root.selection.instrument }
                         SoftwareUpdateSettings { control: root.control }
                         FirmwareUpdateSettings { control: root.control }
                     }
@@ -110,7 +109,11 @@ Item {
                     }
                     DisplaySettings { control: root.control; section: root.selection.display }
                     ActivitySettings { control: root.control; section: root.selection.activity }
-                    CameraSettings { control: root.control; category: root.selection.camera }
+                    StackLayout {
+                        currentIndex: root.selection.camera==="camera_frontend" ? 1 : 0
+                        CameraSettings { control: root.control; category: root.selection.camera }
+                        CameraPreviewSettings { control: root.control }
+                    }
                 }
             }
         }
