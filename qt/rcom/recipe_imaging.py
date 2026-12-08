@@ -23,6 +23,7 @@ class RecipeImaging:
         self.error = ""
         self.ident = 0
         self.active = False
+        self.metadata_source = None
 
     async def start(self, recipe, simulated):
         try:
@@ -30,7 +31,8 @@ class RecipeImaging:
                 asyncio.open_unix_connection(self.path, limit=MAX_MESSAGE), 3)
             self.reader_task = asyncio.create_task(self.read())
             await self.command("start_recording", token=self.token, recipe=dict(id=recipe["id"], name=recipe["name"]),
-                               simulated=simulated, **recipe["imaging"])
+                               simulated=simulated, sample=self.metadata_source() if self.metadata_source else None,
+                               **recipe["imaging"])
             self.active = True
         except (OSError, asyncio.TimeoutError) as exc:
             raise ValueError("Recipe imaging could not connect to the camera service: "+str(exc)) from exc
@@ -71,12 +73,14 @@ class RecipeImaging:
 
     async def watch(self):
         while True:
-            await asyncio.sleep(0.25)
+            await asyncio.sleep(0.1)
             recording = self.state.get("recording", {})
             if self.error or time.monotonic()-self.last_snapshot > 5:
                 raise ValueError(self.error or "Camera service stopped responding during recipe imaging")
             if not self.state.get("connected") or not recording.get("active"):
                 raise ValueError(recording.get("error") or self.state.get("error") or "Recipe recording stopped unexpectedly")
+            if self.metadata_source:
+                await self.command("recording_metadata", token=self.token, sample=self.metadata_source())
 
     async def finish(self, outcome):
         try:

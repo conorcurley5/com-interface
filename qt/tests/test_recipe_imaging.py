@@ -14,11 +14,14 @@ from rcom.video import VideoRecorder
 
 
 class Recorder:
-    def __init__(self, path, width, height):
+    def __init__(self, path, width, height, metadata=None):
         self.path, self.width, self.height = path, width, height
         self.captured = 0
         self.error = ""
         self.offered = []
+        self.metadata = dict(metadata or {})
+    def update_metadata(self, sample):
+        self.metadata = dict(sample)
     def offer(self, **frame):
         self.captured += 1
         self.offered.append(frame)
@@ -93,6 +96,18 @@ class RecordingTests(unittest.TestCase):
         self.assertEqual(self.backend.values["ExposureTime"], 5000)
         self.assertEqual(self.backend.values["TriggerMode"], "Off")
 
+    def test_recording_telemetry_is_validated_and_owned_by_recipe(self):
+        self.start()
+        sample = dict(step=1,total=3,mode="Velocity",target=1500,velocity=500,position=-100,observedAt=time.monotonic())
+        self.command("recording_metadata", token="a"*32, sample=sample)
+        self.assertEqual(self.worker.recorder.metadata, sample)
+        with self.assertRaisesRegex(ValueError, "another recipe"):
+            self.command("recording_metadata", token="b"*32, sample=sample)
+        for changes in (dict(velocity=float("nan")),dict(step=4),dict(mode="bogus"),dict(observedAt=float("inf"))):
+            with self.assertRaisesRegex(ValueError, "Invalid recipe telemetry"):
+                self.command("recording_metadata", token="a"*32, sample=dict(sample,**changes))
+        self.assertEqual(self.worker.recorder.metadata, sample)
+
     def test_encoder_start_failure_restores_camera_before_rejecting_run(self):
         before = dict(self.backend.values)
         with patch("rcom.camera.VideoRecorder", side_effect=ValueError("Install FFmpeg")):
@@ -153,6 +168,29 @@ class VideoTests(unittest.TestCase):
             self.assertGreater(float(info["format"]["duration"]), 0.1)
             self.assertFalse(recorder.partial.exists())
             self.assertFalse(recorder.thread.is_alive())
+
+    def test_live_overlay_changes_each_frame_and_saves_matching_telemetry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/"telemetry.mp4"
+            recorder = VideoRecorder(path, 1280, 720)
+            recorder.offer(b"\0\0\0"*(1280*720), 1280, 720)
+            for step in (1, 2):
+                recorder.update_metadata(dict(step=step,total=3,mode="Velocity",target=step*500,
+                    velocity=step*450,position=step*100,observedAt=time.monotonic()))
+                time.sleep(0.25)
+            result = recorder.close()
+            samples = [json.loads(line) for line in path.with_suffix(".telemetry.jsonl").read_text().splitlines()]
+            self.assertEqual(len(samples), result["frames"])
+            self.assertEqual([s["frame"] for s in samples], list(range(result["frames"])))
+            for step in (1, 2):
+                sample = next(s for s in samples if s.get("step")==step)
+                self.assertIn(f"Step {step}/3,  Mode: Velocity,  Target: {step*500}", sample["text"])
+                self.assertIn(f"Current Velocity: {step*450}", sample["text"])
+                self.assertIn(f"Current Position: {step*100}", sample["text"])
+            pixels = subprocess.check_output(["ffmpeg","-v","error","-i",str(path),"-frames:v","1","-f","rawvideo","-pix_fmt","rgb24","pipe:1"])
+            blue = pixels[((720-3)*1280+3)*3:((720-3)*1280+3)*3+3]
+            self.assertTrue(all(abs(value-target)<20 for value,target in zip(blue,(84,88,251))), blue)
+            self.assertEqual(pixels[:3], b"\0\0\0")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,28 @@
 # Validation — 27 November 2026
 
+## Video telemetry, joined panels and run ETA (2026-12-08)
+
+- All 223 unit tests pass. Live MP4 tests verify the primary-blue strip is
+  encoded in the video, telemetry changes between steps, and the per-frame JSONL
+  sidecar has one entry for every encoded frame. Strip tests check white text,
+  left/bottom placement, the rounded top-right corner and stale actuals.
+- The camera IPC tests cover initial metadata and ongoing telemetry updates,
+  ownership/token checks, rejected invalid samples and exact finalized video URLs.
+  Updater tests verify Pillow is prepared before service shutdown and a failed
+  dependency download leaves services running.
+- ETA tests cover known remaining holds/waits, observed motion overhead, position
+  progress, initial uncertainty and terminal states. Stop/cancellation tests still
+  verify the motor is stopped before camera cleanup.
+- QML smoke interactions and renders pass at 1280×800 and 1024×600. Control,
+  recipe run, Wi-Fi and Storage share single panels with vertical dividers and
+  retain their previous padding. The rounded completion modal and adjacent ETA
+  were inspected in the renders.
+- A delayed image provider holds a video frame load for 300 ms. Pixel checks
+  confirm the old frame remains visible until its replacement arrives, rather
+  than exposing the black background. This applies to Storage and recipe playback.
+- Annotation is performed live in the encoder thread, with no post-rendering
+  stage. Hardware throughput and instrument telemetry on the Pi remain unverified.
+
 ## Recipe run screen and completion playback (2026-12-08)
 
 - The run snapshot carries a unique run ID, a copy of its steps, completed-step

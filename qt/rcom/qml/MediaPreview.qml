@@ -12,6 +12,8 @@ Rectangle {
     visible: false
     z: 3
     color: Theme.background
+    property real cornerRadius: 0
+    radius: cornerRadius
     focus: visible
     property string sourceSide: ""
     property string objectPrefix: "storagePreview"
@@ -67,7 +69,7 @@ Rectangle {
                     sourceSize.height: Math.min(4096,Math.ceil(viewport.height*root.zoom))
                     fillMode: Image.PreserveAspectFit
                     autoTransform: true
-                    asynchronous: true; cache: false
+                    asynchronous: true; cache: false; retainWhileLoading: true
                     onStatusChanged: {if(status===Image.Error && root.media.nativeImage) storageMediaBackend.retryImage()}
                 }
             }

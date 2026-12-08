@@ -260,7 +260,7 @@ def main():
     backend=Fixture()
     camera=CameraFixture()
     images=DelayedCameraImages()
-    media_images=CameraImages()
+    media_images=DelayedCameraImages()
     media=MediaPreview(media_images)
     # A 4:3 source on a wider display exposes letterboxing/cropping errors.
     frame=QImage(640,480,QImage.Format_RGB888)
@@ -318,6 +318,9 @@ def main():
     camera_panel=control("cameraControlPanel")
     panel_width=manual_panel.width()+camera_panel.width()
     assert abs(manual_panel.width()/panel_width-0.3)<0.01
+    assert manual_panel.parentItem() is camera_panel.parentItem()
+    assert control("controlPanelDivider").width()==1
+    assert abs(camera_panel.x()-manual_panel.x()-manual_panel.width()-1)<1
     for removed in ("instrumentViewButton", "cameraViewButton", "cameraFullscreenButton", "cameraAcquireButton"):
         assert window.findChild(QObject,removed) is None, removed
     click("cameraSnapshotButton")
@@ -629,7 +632,7 @@ def main():
     run_recipe=backend.data["recipes"][-1]
     backend.data.update(busy=True,run=dict(state="running",runId="ui-run-1",recipeId=saved_id,
         name=run_recipe["name"],steps=run_recipe["steps"],imaging=run_recipe["imaging"],step=1,total=2,
-        completedSteps=0,phase="holding",elapsed=5,progress=0.25,recording={}))
+        completedSteps=0,phase="holding",elapsed=5,progress=0.25,remainingSeconds=25,recording={}))
     backend.data["status"].update(velocityActual=500,positionActual=1234)
     backend.changed.emit()
     QTest.qWait(100)
@@ -638,6 +641,7 @@ def main():
     assert control("recipeRunActiveTitle").property("text")=="Hold velocity"
     assert control("recipeRunUpcomingSteps").property("count")==1
     assert control("recipeRunProgressLabel").property("text")=="25%"
+    assert control("recipeRunRemaining").property("text")=="≈ 00:25 remaining"
     assert "500" in control("recipeRunActualVelocity").property("text")
     assert "234" in control("recipeRunActualPosition").property("text")
     left,right=control("recipeRunStepsPanel"),control("recipeRunCameraPanel")
@@ -671,6 +675,7 @@ def main():
     backend.changed.emit()
     QTest.qWait(100)
     assert control("recipeVideoDialog").property("visible")
+    assert control("recipeVideoPreview").property("radius")==15
     assert window.property("mediaPreviewOpen")
     assert not control("overlayStopButton").property("visible")
     if backend.preview_mp4.exists():
@@ -679,6 +684,27 @@ def main():
                 break
             QTest.qWait(20)
         assert not media.state["error"], media.state
+        preview=control("recipeVideoImage")
+        red=QImage(320,240,QImage.Format_RGB888); red.fill(Qt.red)
+        media.publish(red)
+        sample=preview.mapToScene(QPointF(preview.width()/2,preview.height()/2)).toPoint()
+        for _ in range(100):
+            QTest.qWait(20)
+            if window.grabWindow().pixelColor(sample).red()>200:
+                break
+        assert window.grabWindow().pixelColor(sample).red()>200
+        media_images.delay=0.3
+        green=QImage(320,240,QImage.Format_RGB888); green.fill(Qt.green)
+        media.publish(green)
+        QTest.qWait(40)
+        assert window.grabWindow().pixelColor(sample).red()>200, "Video flashed black while the next frame loaded"
+        for _ in range(100):
+            QTest.qWait(20)
+            time.sleep(0.01)
+            if window.grabWindow().pixelColor(sample).green()>100:
+                break
+        assert window.grabWindow().pixelColor(sample).green()>100
+        media_images.delay=0
         click("recipeVideoPlayPause")
         assert media.state["playing"]
         click("recipeVideoPlayPause")

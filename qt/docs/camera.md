@@ -43,8 +43,10 @@ The supplied camera unit explicitly uses `.venv-os`. An installation using only
 `.venv` must install the camera extra there and override the unit's ExecStart.
 The updater checks dependencies in the selected console environment. Subsequent
 `rcom-update` runs stop/restart an installed camera unit and check its process.
-The updater continues using `--no-deps`; dependency/unit changes require deliberate
-installation. An absent camera does not block updates. Process health does not
+The application wheel continues using `--no-deps`. With an installed camera
+service, the updater prepares Pillow for video annotation before stopping any
+services; a dependency download failure leaves them running. Other dependency/unit
+changes require deliberate installation. An absent camera does not block updates. Process health does not
 prove successful USB acquisition.
 
 ## Live view and settings
@@ -171,6 +173,19 @@ verified stop. With Trigger On, the existing trigger source must receive signals
 Video is black until the first new image, then holds the most recent image between
 triggers. A JSON sidecar records the recipe, camera identity, overrides, original
 values, dimensions, duration, frame counts and completion/cancellation outcome.
+Each encoded frame also burns in a bottom-left strip in primary blue (`#5458FB`)
+with white text in the application font (DejaVu Sans on the Pi, Helvetica Neue on
+macOS). Only the top-right corner is rounded. The strip shows step/total, mode,
+target, actual velocity and actual position. Mode and target follow the recipe;
+actuals use the latest instrument telemetry, sent over the recipe's owned camera
+connection at up to 10 Hz. Missing or older-than-one-second actuals show `—`.
+Wait/Stop targets are zero. Annotation happens on the encoder thread at every
+video frame, including repeated trigger images; no second rendering pass or
+post-processing wait is needed. It requires Pillow from the camera extra and the
+application's system font. This does not change the live camera preview.
+A matching `.telemetry.jsonl` sidecar saves each frame's index, elapsed time,
+sample timestamp, fields and displayed text. The recording summary names this
+sidecar and font. Both video and telemetry remain hidden until finalization.
 Files appear under Storage → Videos (`/var/lib/rcom/videos`); simulation uses
 `simulation-files/videos` and never writes to the real instrument's media folders.
 

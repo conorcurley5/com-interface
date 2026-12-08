@@ -174,6 +174,31 @@ class DeploymentTests(unittest.TestCase):
         self.assertFalse(self.mutations())
         self.assertEqual(set(self.states.values()), {"active"})
 
+    def test_video_overlay_dependency_is_prepared_before_any_service_stops(self):
+        self.camera_installed = True
+        self.states[updater.CAMERA] = "active"
+        checks = []
+        def fail_first_import(args):
+            if args[-1] == "from PIL import Image, ImageDraw, ImageFont":
+                checks.append(args)
+                return len(checks)==1
+            return False
+        self.failure = fail_first_import
+        self.deploy()
+        install = next(i for i,args in enumerate(self.commands) if "Pillow>=10,<13" in args)
+        stop = next(i for i,args in enumerate(self.commands) if args[:2]==("systemctl","stop"))
+        self.assertLess(install,stop)
+        self.assertEqual(len(checks),2)
+
+    def test_video_dependency_download_failure_leaves_services_running(self):
+        self.camera_installed = True
+        self.states[updater.CAMERA] = "active"
+        self.failure = lambda args: args[-1] in ("from PIL import Image, ImageDraw, ImageFont", "Pillow>=10,<13")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.deploy()
+        self.assertFalse(any(args[:2]==("systemctl","stop") for args in self.commands))
+        self.assertEqual(set(self.states.values()), {"active"})
+
     def mutations(self):
         return [args for args in self.commands if args[:2] in {
             ("systemctl", "stop"), ("systemctl", "start")} or args[0] == "rsync" or "install" in args]

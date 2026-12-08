@@ -294,11 +294,19 @@ upcoming steps on the left, with the live camera preview, actual velocity and
 actual position on the right. Progress counts completed steps and advances
 within timed velocity holds and waits; it is not an estimate of total run time.
 Position/Stop steps count when complete. The last percent is reserved for final
-standstill verification and video finalization. The active run reappears after a
+standstill verification and video finalization. An approximate time remaining
+appears beside the percentage once motion timing is available; it combines
+remaining timed holds/waits with observed motion durations and position progress.
+It shows Estimating initially and Finishing during final cleanup.
+The paired Control, recipe run, Wi-Fi and Storage panes share one panel with a
+vertical divider; their internal padding and Control's 30/70 split are retained.
+The active run reappears after a
 display restart; reopening Recipes during a run returns to this screen.
 Recipes → View run also opens the most recent run. When Imaging is enabled,
 successful completion opens that run's finalized video in a modal with
-play/pause, replay and seeking. View video reopens it after dismissal. Cancelled
+play/pause, replay and seeking. The completion modal has rounded corners, and
+video playback retains its previous frame while the next frame loads.
+View video reopens it after dismissal. Cancelled
 or faulted runs do not automatically open a video, and recording remains optional.
 
 ## Settings

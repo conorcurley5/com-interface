@@ -292,6 +292,27 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
         c.run.update(state="completed", completedSteps=4, phase="completed")
         self.assertEqual(c.snapshot()["run"]["progress"], 1)
 
+    async def test_remaining_time_uses_known_holds_and_measured_motion(self):
+        c=self.controller
+        run=dict(state="running",step=1,phase="holding",stepStarted=96,holdStarted=98,holdDuration=10,
+                 motionTimings={},steps=[dict(kind="speed",duration=10,value=500),dict(kind="wait",duration=20),dict(kind="position",value=100)])
+        self.assertEqual(c.remaining_time(run,100),33)
+        self.assertEqual(c.remaining_time(run,101),32)
+        run["phase"]="preparing"
+        self.assertIsNone(c.remaining_time(run,101))
+        run.update(phase="moving",stepStarted=90,stepStartPosition=0,steps=[dict(kind="position",value=100)])
+        c.status["positionActual"]=50
+        self.assertEqual(c.remaining_time(run,100),11)
+        run["state"]="cancelled"
+        self.assertIsNone(c.remaining_time(run,100))
+        run["state"]="completed"
+        self.assertEqual(c.remaining_time(run,100),0)
+        c.run=run
+        sample=c.recording_sample()
+        self.assertEqual((sample["mode"],sample["target"],sample["position"]),("Position",100,50))
+        c.run["phase"]="finishing"
+        self.assertEqual((c.recording_sample()["mode"],c.recording_sample()["target"]),("Stop",0))
+
     async def test_imaging_setup_failure_prevents_motion(self):
         c = self.controller
         recipe = validate_recipe(dict(name="Video", imaging={}, steps=[dict(kind="speed", value=100, duration=0.1)]), self.config)

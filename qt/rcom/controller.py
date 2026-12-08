@@ -146,6 +146,7 @@ class Controller:
             run["stepProgress"] = fraction
             # Reserve 100% for verified final stop and recording finalization.
             run["progress"] = 1 if run["state"] == "completed" else min(0.99, (completed+fraction)/max(1, run["total"]))
+            run["remainingSeconds"] = self.remaining_time(run, time.monotonic())
         return dict(type="snapshot", online=self.online, simulated=bool(self.device and self.device.simulated),
             maintenance=self.maintenance,
             standstill=self.standstill.snapshot(),
@@ -156,6 +157,46 @@ class Controller:
             events=list(self.events), history=list(self.history), config=asdict(self.config),
             configWritable=self.config_path is not None, configRevision=self.config_revision,
             configSaving=self.config_saving, configError=self.config_error)
+
+    def remaining_time(self, run, now):
+        if run["state"] == "completed":
+            return 0
+        if run["state"] != "running" or run.get("phase") in ("preparing", "finishing", "stopping"):
+            return None
+        steps = run.get("steps", [])
+        index = run.get("step", 0)-1
+        if not 0 <= index < len(steps) or "stepStarted" not in run:
+            return None
+        current = steps[index]
+        timings = {kind: list(values) for kind, values in run.get("motionTimings", {}).items()}
+        position_remaining = None
+        if run.get("phase") == "holding":
+            timings.setdefault(current["kind"], []).append(max(0,run["holdStarted"]-run["stepStarted"]))
+        elif current["kind"] == "position":
+            start = run.get("stepStartPosition")
+            actual = self.status.get("positionActual")
+            if start is not None and actual is not None and current["value"] != start:
+                fraction = min(1, max(0,(actual-start)/(current["value"]-start)))
+                if fraction > 0.02:
+                    duration = (now-run["stepStarted"])/fraction
+                    position_remaining = max(0,duration*(1-fraction))
+                    timings.setdefault("position", []).append(duration)
+        measured = [value for values in timings.values() for value in values]
+        if not measured:
+            return None
+        fallback = sum(measured)/len(measured)
+        def motion(kind):
+            values = timings.get(kind, [])
+            return sum(values)/len(values) if values else fallback
+        remaining = self.config.standstill_settle_ms/1000
+        for step in steps[index+1:]:
+            remaining += step.get("duration", 0)+motion(step["kind"])
+        if run.get("phase") == "holding":
+            remaining += max(0,run["holdDuration"]-(now-run["holdStarted"]))
+        else:
+            remaining += current.get("duration",0)
+            remaining += position_remaining if position_remaining is not None else max(0,motion(current["kind"])-(now-run["stepStarted"]))
+        return round(max(0,remaining),1)
 
     async def verify_can(self):
         result = await self.device.request("sdo_read", index="6041", sub=0, type="u16", timeout=5)
@@ -346,9 +387,11 @@ class Controller:
                         recipeId=recipe["id"], runId=uuid4().hex, steps=[dict(step) for step in recipe["steps"]],
                         imaging=recipe.get("imaging"), total=len(recipe["steps"]), elapsed=0,
                         started=time.monotonic(), completedSteps=0, stepProgress=0, progress=0,
-                        phase="preparing", recording={})
+                        phase="preparing", recording={}, motionTimings={})
         self.event("info", f"Recipe started: {recipe['name']}")
         session = RecipeImaging() if "imaging" in recipe else None
+        if session:
+            session.metadata_source = self.recording_sample
         motion = watcher = None
         outcome = "failed"
         try:
@@ -399,10 +442,23 @@ class Controller:
         self.run.update(progress=1, phase="completed")
         self.event("info", f"Recipe completed: {recipe['name']}")
 
+    def recording_sample(self):
+        steps = self.run.get("steps", [])
+        index = self.run.get("step", 0)-1
+        step = steps[index] if 0 <= index < len(steps) else {}
+        mode = {"speed": "Velocity", "position": "Position", "wait": "Wait", "stop": "Stop"}.get(step.get("kind"), "Preparing")
+        target = step.get("value") if mode in ("Velocity", "Position") else 0 if mode in ("Wait", "Stop") else None
+        if self.run.get("phase") in ("finishing", "stopping"):
+            mode, target = "Stop", 0
+        return dict(step=self.run.get("step", 0), total=self.run.get("total", 0), mode=mode, target=target,
+                    velocity=self.status.get("velocityActual"), position=self.status.get("positionActual"),
+                    observedAt=self.last_status)
+
     async def _run_recipe_steps(self, recipe):
         for index, step in enumerate(recipe["steps"]):
             self.run["step"] = index + 1
-            self.run.update(stepProgress=0, completedSteps=index, phase="moving")
+            self.run.update(stepProgress=0, completedSteps=index, phase="moving", stepStarted=time.monotonic(),
+                            stepStartPosition=self.status.get("positionActual"))
             kind = step["kind"]
             if kind == "speed":
                 await self.speed(step["value"], acceleration=step.get("acceleration"), deceleration=step.get("deceleration"),
@@ -430,6 +486,8 @@ class Controller:
                 await self.device.request("stop", priority=True)
                 await self.wait_stopped()
                 await self.hold_step(step["duration"])
+            elapsed = time.monotonic()-self.run["stepStarted"]
+            self.run["motionTimings"].setdefault(kind, []).append(max(0,elapsed-step.get("duration",0)))
             self.run.update(completedSteps=index+1, stepProgress=0, phase="between_steps")
         self.run["phase"] = "finishing"
         await self.device.request("stop", priority=True)

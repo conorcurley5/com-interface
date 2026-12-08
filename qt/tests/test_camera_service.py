@@ -124,12 +124,23 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             return client_reader, client_writer
         server_task = asyncio.create_task(self.callbacks[self.path](server_reader, server_writer))
         session = RecipeImaging(self.path)
+        import time
+        sample=dict(step=1,total=2,mode="Velocity",target=500,velocity=480,position=123,observedAt=time.monotonic())
+        session.metadata_source=lambda: sample
         with patch("rcom.recipe_imaging.asyncio.open_unix_connection", side_effect=connect), \
                 patch("rcom.camera.VideoRecorder", side_effect=Recorder), \
                 patch.object(self.worker.backend, "features", side_effect=AssertionError("No discovery during recording")):
             try:
                 await session.start(dict(id="test", name="Video", imaging=dict(trigger_mode="Off", exposure_time=100)), True)
                 self.assertTrue(self.worker.snapshot()["recording"]["active"])
+                self.assertEqual(self.worker.recorder.metadata, sample)
+                watch = asyncio.create_task(session.watch())
+                try:
+                    sample = dict(sample,step=2,target=1500,velocity=1234)
+                    await self.until(lambda: self.worker.recorder.metadata.get("velocity")==1234)
+                finally:
+                    watch.cancel()
+                    await asyncio.gather(watch,return_exceptions=True)
                 reader, writer = asyncio.StreamReader(), Writer()
                 reader.feed_eof()
                 await self.callbacks[self.path](reader, writer)

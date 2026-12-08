@@ -20,6 +20,21 @@ from uuid import uuid4
 from .config import save_json
 from .video import VideoRecorder
 
+
+def recording_sample(sample):
+    fields = {"step", "total", "mode", "target", "velocity", "position", "observedAt"}
+    if (not isinstance(sample, dict) or set(sample) != fields
+            or type(sample["step"]) is not int or type(sample["total"]) is not int
+            or not 0 <= sample["step"] <= sample["total"] <= 100
+            or sample["mode"] not in ("Preparing", "Velocity", "Position", "Wait", "Stop")
+            or type(sample["observedAt"]) not in (int, float)
+            or not math.isfinite(sample["observedAt"]) or not 0 <= sample["observedAt"] <= time.monotonic()+1
+            or any(value is not None and (type(value) not in (int, float) or not math.isfinite(value)
+                       or not -2**31 <= value < 2**31) for value in (sample["target"], sample["velocity"], sample["position"]))):
+        raise ValueError("Invalid recipe telemetry")
+    return dict(sample)
+
+
 PREVIEW_WIDTH, PREVIEW_HEIGHT = 640, 400
 MAX_PREVIEW_DIMENSION = 4096
 PREVIEW_INTERVAL = 0.1
@@ -491,6 +506,7 @@ class CameraWorker:
         token = message.get("token")
         if not isinstance(token, str) or not re.fullmatch(r"[a-f0-9]{32}", token):
             raise ValueError("Invalid recipe recording session")
+        sample = recording_sample(message["sample"]) if message.get("sample") is not None else None
         exposure = next((f for name in ("ExposureTime", "ExposureTimeAbs")
                          if (f := self.backend.feature("camera:"+name)) is not None), None)
         trigger = self.backend.feature("camera:TriggerMode")
@@ -517,7 +533,7 @@ class CameraWorker:
             path = directory / (time.strftime("recipe-%Y%m%d-%H%M%S-")+uuid4().hex[:8]+".mp4")
             save_json(self.restore_path, original)
             self.recording_original = original
-            self.recorder = VideoRecorder(path, width["value"], height["value"])
+            self.recorder = VideoRecorder(path, width["value"], height["value"], metadata=sample)
             self.recording_token = token
             self.recording_metadata = dict(recipe=message.get("recipe"), serial=self.state["serial"],
                 model=self.state["model"], simulated=self.simulate, overrides=overrides,
@@ -647,6 +663,13 @@ class CameraWorker:
     def dispatch(self, message):
         action = message.get("action")
         self.update(error="", notice="")
+        if action == "recording_metadata":
+            if not self.recorder or message.get("token") != self.recording_token:
+                raise ValueError("This recording belongs to another recipe")
+            sample = message.get("sample")
+            sample = recording_sample(sample)
+            self.recorder.update_metadata(sample)
+            return
         if action == "finish_recording":
             if self.recorder and message.get("token") != self.recording_token:
                 raise ValueError("This recording belongs to another recipe")

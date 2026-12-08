@@ -209,6 +209,14 @@ def deploy(source, destination, socket_path, config, progress=lambda message: No
         if service_state(CAMERA) not in {"active", "inactive", "failed"}:
             raise UpdateError("Camera service is changing state; retry once stable")
         run(console_python, "-I", "-c", "from pypylon import pylon; import numpy")
+        try:
+            run(console_python, "-I", "-c", "from PIL import Image, ImageDraw, ImageFont")
+        except subprocess.CalledProcessError:
+            progress("Preparing video telemetry rendering…")
+            # Prepare the new camera dependency while the installed services
+            # are still running; a download failure must not stop them.
+            run(console_python, "-m", "pip", "install", "Pillow>=10,<13")
+            run(console_python, "-I", "-c", "from PIL import Image, ImageDraw, ImageFont")
 
     check_instrument(socket_path)
     # Freeze a copy before building: later changes to staging cannot change the install.

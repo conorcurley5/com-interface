@@ -102,36 +102,41 @@ Item {
             Item { Layout.fillWidth: true }
             ActionButton { objectName: "storageDiagnosticsButton"; text: "Save diagnostics"; implicitHeight: 42; font.pixelSize: 14; enabled: !root.working; onClicked: control.send("storage_diagnostics") }
         }
-        RowLayout {
-            Layout.fillWidth: true; Layout.fillHeight: true; spacing: 14
-            StorageBrowser {
-                id: localBrowser; Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredWidth: 1
-                heading: "Local · "+(root.storage.category || "recipes"); location: root.localPath; relative: root.local.relative || ""
-                entries: root.local.entries || []; selected: root.localSelection; working: root.working
-                canTransfer: Boolean(root.usb.path) && Boolean(root.usb.writable); canCreate: root.storage.category!=="recipes"
-                side: "local"; destination: "USB"
-                onEntryRequested: function(name,folder){root.choose("local",name,folder)}
-                onUpRequested: root.up("local")
-                onFolderRequested: root.folder("local")
-                onCopyRequested: root.transfer("local","copy")
-                onMoveRequested: root.transfer("local","move")
-                onPreviewRequested: root.preview("local")
-            }
-            StorageBrowser {
-                id: usbBrowser
-                Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredWidth: 1
-                heading: "USB"+(root.volume ? " · "+root.volume.label : ""); location: root.usbPath; relative: root.usb.relative || ""
-                entries: root.usb.entries || []; selected: root.usbSelection; working: root.working
-                canTransfer: Boolean(root.usb.path); canCreate: Boolean(root.usb.writable)
-                canMove: Boolean(root.usb.writable)
-                side: "usb"; destination: "local"
-                emptyMessage: root.usb.error || (root.storage.busy ? "Reading USB volume…" : root.usbPath ? "This folder is empty" : "Select and mount a USB volume")
-                onEntryRequested: function(name,folder){root.choose("usb",name,folder)}
-                onUpRequested: root.up("usb")
-                onFolderRequested: root.folder("usb")
-                onCopyRequested: root.transfer("usb","copy")
-                onMoveRequested: root.transfer("usb","move")
-                onPreviewRequested: root.preview("usb")
+        Panel {
+            objectName: "storageCombinedPanel"
+            Layout.fillWidth: true; Layout.fillHeight: true
+            RowLayout {
+                anchors.fill: parent; spacing: 0
+                StorageBrowser {
+                    id: localBrowser; Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredWidth: 1
+                    heading: "Local · "+(root.storage.category || "recipes"); location: root.localPath; relative: root.local.relative || ""
+                    entries: root.local.entries || []; selected: root.localSelection; working: root.working
+                    canTransfer: Boolean(root.usb.path) && Boolean(root.usb.writable); canCreate: root.storage.category!=="recipes"
+                    side: "local"; destination: "USB"
+                    onEntryRequested: function(name,folder){root.choose("local",name,folder)}
+                    onUpRequested: root.up("local")
+                    onFolderRequested: root.folder("local")
+                    onCopyRequested: root.transfer("local","copy")
+                    onMoveRequested: root.transfer("local","move")
+                    onPreviewRequested: root.preview("local")
+                }
+                VerticalDivider { objectName: "storagePanelDivider" }
+                StorageBrowser {
+                    id: usbBrowser
+                    Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredWidth: 1
+                    heading: "USB"+(root.volume ? " · "+root.volume.label : ""); location: root.usbPath; relative: root.usb.relative || ""
+                    entries: root.usb.entries || []; selected: root.usbSelection; working: root.working
+                    canTransfer: Boolean(root.usb.path); canCreate: Boolean(root.usb.writable)
+                    canMove: Boolean(root.usb.writable)
+                    side: "usb"; destination: "local"
+                    emptyMessage: root.usb.error || (root.storage.busy ? "Reading USB volume…" : root.usbPath ? "This folder is empty" : "Select and mount a USB volume")
+                    onEntryRequested: function(name,folder){root.choose("usb",name,folder)}
+                    onUpRequested: root.up("usb")
+                    onFolderRequested: root.folder("usb")
+                    onCopyRequested: root.transfer("usb","copy")
+                    onMoveRequested: root.transfer("usb","move")
+                    onPreviewRequested: root.preview("usb")
+                }
             }
         }
         RowLayout {
