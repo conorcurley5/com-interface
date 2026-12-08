@@ -14,20 +14,20 @@ Item {
     }
     Connections { target: backend; function onRecipeSaved(recipe) {root.selectedId=recipe.id} }
     function stepTitle(step) {
-        return step.kind==="speed" ? "Hold speed" : step.kind==="position" ? "Move to position" : step.kind==="wait" ? "Wait" : "Stop motion"
+        return step.kind==="speed" ? "Hold velocity" : step.kind==="position" ? "Move to position" : step.kind==="wait" ? "Wait" : "Stop motion"
     }
     function stepDetail(step) {
-        if(step.kind==="speed") return step.value+" drive units  ·  "+step.duration+" s at speed"
+        if(step.kind==="speed") return step.value+" drive units  ·  "+step.duration+" s at velocity"
         if(step.kind==="position") return step.value+" drive units  ·  wait for arrival"
         if(step.kind==="wait") return "Stop, then wait "+step.duration+" seconds"
-        return "Controlled stop · verify zero speed"
+        return "Controlled stop · verify zero velocity"
     }
     function profileDetail(step) {
         if(step.kind!=="speed" && step.kind!=="position") return ""
         var accel=step.acceleration===undefined ? control.config.acceleration : step.acceleration
         var decel=step.deceleration===undefined ? control.config.deceleration : step.deceleration
         var detail="Accel "+accel+"  ·  Decel "+decel
-        if(step.kind==="position") detail+="  ·  Positioning speed "+(step.position_velocity===undefined ? control.config.position_velocity : step.position_velocity)
+        if(step.kind==="position") detail+="  ·  Positioning velocity "+(step.position_velocity===undefined ? control.config.position_velocity : step.position_velocity)
         return detail+" (drive units)"
     }
     ColumnLayout {
@@ -117,7 +117,7 @@ Item {
                             }
                         }
                     }
-                    Text { visible: !root.selected; text: "Combine speed holds, absolute moves, waits and controlled stops. Every run ends with a verified stop."; wrapMode: Text.WordWrap; color: Theme.muted; font.pixelSize: 18; Layout.fillWidth: true }
+                    Text { visible: !root.selected; text: "Combine velocity holds, absolute moves, waits and controlled stops. Every run ends with a verified stop."; wrapMode: Text.WordWrap; color: Theme.muted; font.pixelSize: 18; Layout.fillWidth: true }
                     RowLayout {
                         Layout.fillWidth: true
                         ActionButton { text: "Delete"; destructive: true; enabled: Boolean(root.selected) && backend.serviceConnected && !control.data.busy; onClicked: { var id=root.selected.id; control.confirm("Delete recipe?", "This removes the saved recipe from this instrument.", "Delete", function(){control.send("delete_recipe",{recipeId:id})}) } }

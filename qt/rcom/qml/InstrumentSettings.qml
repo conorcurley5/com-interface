@@ -14,10 +14,10 @@ Panel {
         if(!backend.serviceConnected) return "Connect to the control service to save settings."
         if(saving || control.data.configSaving) return "Saving instrument settings…"
         if(!control.data.configWritable) return "Instrument settings storage is unavailable."
-        if(control.data.stopping) return "Waiting for the motor to stop and zero speed to be verified."
+        if(control.data.stopping) return "Waiting for the motor to stop and zero velocity to be verified."
         if(control.available && control.reportedMoving)
-            return "Stop the motor before saving instrument settings. Actual speed: "+control.status.velocityActual+"."
-        if(control.available && control.standstillPending) return "Waiting for the reported speed to settle within the standstill tolerance."
+            return "Stop the motor before saving instrument settings. Actual velocity: "+control.status.velocityActual+"."
+        if(control.available && control.standstillPending) return "Waiting for the reported velocity to settle within the standstill tolerance."
         if(control.data.busy || control.status.busy) return "Wait for the current instrument operation to finish before saving."
         return ""
     }
@@ -38,20 +38,20 @@ Panel {
     property var fields: [
         {key:"port",label:"Serial port",group:"Connection"},
         {key:"baud",label:"Serial baud rate",group:"Connection",low:1,high:2147483647},
-        {key:"max_speed",label:"Maximum speed",group:"Motion",low:1,high:32768},
-        {key:"acceleration",label:"Acceleration",group:"Motion",low:1,high:2147483647},
-        {key:"deceleration",label:"Deceleration",group:"Motion",low:1,high:2147483647},
-        {key:"quick_stop_deceleration",label:"Quick stop deceleration",group:"Motion",low:1,high:2147483647},
-        {key:"standstill_tolerance",label:"Standstill tolerance (drive units)",group:"Motion",low:0,high:100},
-        {key:"standstill_settle_ms",label:"Standstill settling time (ms)",group:"Motion",low:100,high:10000},
+        {key:"max_speed",label:"Maximum velocity",group:"Velocity",low:1,high:32768},
+        {key:"acceleration",label:"Acceleration",group:"Velocity",low:1,high:2147483647},
+        {key:"deceleration",label:"Deceleration",group:"Velocity",low:1,high:2147483647},
+        {key:"quick_stop_deceleration",label:"Quick stop deceleration",group:"Velocity",low:1,high:2147483647},
+        {key:"standstill_tolerance",label:"Standstill tolerance (drive units)",group:"Velocity",low:0,high:100},
+        {key:"standstill_settle_ms",label:"Standstill settling time (ms)",group:"Velocity",low:100,high:10000},
         {key:"min_position",label:"Minimum position",group:"Position",low:-2147483648,high:2147483647},
         {key:"max_position",label:"Maximum position",group:"Position",low:-2147483648,high:2147483647},
-        {key:"position_velocity",label:"Positioning speed",group:"Position",low:1,high:32768},
+        {key:"position_velocity",label:"Positioning velocity",group:"Position",low:1,high:32768},
         {key:"position_timeout",label:"Position timeout (seconds)",group:"Position",low:1,high:600},
         {key:"homing_method",label:"Homing method",group:"Homing",low:-128,high:127,nullable:true},
         {key:"homing_offset",label:"Homing offset",group:"Homing",low:-2147483648,high:2147483647},
-        {key:"homing_switch_speed",label:"Switch search speed",group:"Homing",low:1,high:2147483647},
-        {key:"homing_zero_speed",label:"Zero search speed",group:"Homing",low:1,high:2147483647},
+        {key:"homing_switch_speed",label:"Switch search velocity",group:"Homing",low:1,high:2147483647},
+        {key:"homing_zero_speed",label:"Zero search velocity",group:"Homing",low:1,high:2147483647},
         {key:"homing_acceleration",label:"Homing acceleration",group:"Homing",low:1,high:2147483647},
         {key:"homing_timeout",label:"Homing timeout (seconds)",group:"Homing",low:1,high:600}
     ]
@@ -111,7 +111,7 @@ Panel {
     ColumnLayout {
         anchors.fill: parent; anchors.margins: 20; spacing: 12
         Text {
-            text: ({connection:"Select the controller serial port and baud rate.",motion:"Speed and acceleration limits in drive units.",position:"Absolute position limits, profile speed and timeout.",homing:"Homing method, offset and search settings."})[root.category]
+            text: ({connection:"Select the controller serial port and baud rate.",velocity:"Velocity and acceleration limits in drive units.",position:"Absolute position limits, profile velocity and timeout.",homing:"Homing method, offset and search settings."})[root.category]
             color: Theme.muted; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true
         }
         Flickable {
@@ -164,7 +164,7 @@ Panel {
             Text { text: root.dirty ? "Unsaved changes" : "Settings are up to date"; color: root.dirty ? Theme.amber : Theme.muted; Layout.fillWidth: true; font.pixelSize: 14 }
             ActionButton { objectName: "configDiscardButton"; text: "Discard"; enabled: root.dirty && !root.saving && !control.data.configSaving; onClicked: root.reset() }
             ActionButton {
-                objectName: "configSaveButton"; text: root.saving || control.data.configSaving ? "Saving…" : "Save instrument"; primary: true
+                objectName: "configSaveButton"; text: root.saving || control.data.configSaving ? "Saving…" : root.category==="connection" ? "Save instrument" : "Save drive"; primary: true
                 enabled: root.dirty && !root.saveBlockedReason
                 onClicked: control.confirm("Apply instrument settings?", "Apply the edited connection, limits and homing settings? Recover the controller connection after saving.", "Apply settings", function(){root.saving=true; control.send("save_config",{config:root.draft})})
             }

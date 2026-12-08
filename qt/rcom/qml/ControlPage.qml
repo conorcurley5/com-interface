@@ -68,7 +68,7 @@ Item {
                     anchors.fill: parent; anchors.margins: 16; spacing: 12
                     RowLayout {
                         Layout.fillWidth: true; spacing: 8
-                        ActionButton { objectName: "manualSpeedModeButton"; text: "Speed"; primary: root.mode===0; Layout.fillWidth: true; implicitWidth: 0; implicitHeight: 48; onClicked: root.mode=0 }
+                        ActionButton { objectName: "manualSpeedModeButton"; text: "Velocity"; primary: root.mode===0; Layout.fillWidth: true; implicitWidth: 0; implicitHeight: 48; onClicked: root.mode=0 }
                         ActionButton { objectName: "manualPositionModeButton"; text: "Position"; primary: root.mode===1; Layout.fillWidth: true; implicitWidth: 0; implicitHeight: 48; onClicked: root.mode=1 }
                     }
                     ScrollView {
@@ -78,14 +78,14 @@ Item {
                         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                         ColumnLayout {
                             width: motionFields.availableWidth; spacing: 12
-                            Text { text: root.mode===0 ? "TARGET SPEED" : "ABSOLUTE TARGET"; color: Theme.muted; font.pixelSize: 12; font.letterSpacing: 1 }
+                            Text { text: root.mode===0 ? "TARGET VELOCITY" : "ABSOLUTE TARGET"; color: Theme.muted; font.pixelSize: 12; font.letterSpacing: 1 }
                             TouchField {
                                 objectName: "manualTargetField"
                                 Layout.fillWidth: true; implicitWidth: 0; implicitHeight: 66
                                 value: String(root.mode===0 ? control.speedValue : control.positionValue)
                                 unit: "drive units"; enabled: !control.data.busy
                                 onClicked: {
-                                    if(root.mode===0) control.number("Target speed",control.speedValue,0,control.config.max_speed,true,function(v){control.speedValue=v})
+                                    if(root.mode===0) control.number("Target velocity",control.speedValue,0,control.config.max_speed,true,function(v){control.speedValue=v})
                                     else control.number("Absolute position",control.positionValue,control.config.min_position,control.config.max_position,true,function(v){control.positionValue=v})
                                 }
                             }
@@ -110,13 +110,13 @@ Item {
                                     onClicked: root.editProfile("deceleration","Deceleration",2147483647)
                                 }
                             }
-                            Text { visible: root.mode===1; text: "Speed"; color: Theme.muted; font.pixelSize: 14 }
+                            Text { visible: root.mode===1; text: "Velocity"; color: Theme.muted; font.pixelSize: 14 }
                             TouchField {
                                 objectName: "manualPositionSpeedField"; visible: root.mode===1
                                 Layout.fillWidth: true; implicitWidth: 0; implicitHeight: 54; valuePixelSize: 22
                                 value: String(root.profileValue("position_velocity")); unit: "drive units"; enabled: !control.data.busy
-                                Accessible.name: "Positioning speed "+value
-                                onClicked: root.editProfile("position_velocity","Positioning speed",control.config.max_speed)
+                                Accessible.name: "Positioning velocity "+value
+                                onClicked: root.editProfile("position_velocity","Positioning velocity",control.config.max_speed)
                             }
                         }
                     }
@@ -138,7 +138,7 @@ Item {
                         visible: !root.cameraExpanded
                         Layout.fillWidth: true
                         ColumnLayout {
-                            Text { text: "Actual speed"; color: Theme.muted; font.pixelSize: 14 }
+                            Text { text: "Actual velocity"; color: Theme.muted; font.pixelSize: 14 }
                             Text { text: control.format(control.status.velocityActual); color: Theme.text; font.pixelSize: 32; font.weight: Font.Medium }
                         }
                         Item { Layout.fillWidth: true }
@@ -151,7 +151,7 @@ Item {
                     }
                     SpeedPlot { visible: !root.cameraExpanded; Layout.fillWidth: true; Layout.preferredHeight: root.height < 450 ? 38 : 64; values: control.data.history || [] }
                     RowLayout { visible: !root.cameraExpanded; Layout.fillWidth: true
-                        Text { text: "SPEED · LAST 60 SECONDS"; color: Theme.muted; font.pixelSize: 10; font.letterSpacing: 1 }
+                        Text { text: "VELOCITY · LAST 60 SECONDS"; color: Theme.muted; font.pixelSize: 10; font.letterSpacing: 1 }
                         Item { Layout.fillWidth: true }
                         Text { text: "drive units"; color: Theme.muted; font.pixelSize: 11 }
                     }

@@ -62,7 +62,7 @@ class Fixture(QObject):
                     local=dict(path="/var/lib/rcom/recipes",relative="",truncated=False,entries=[dict(name="recipe.json",directory=False,size=780)]),
                     usb=dict(path="/media/rcom/Lab USB",relative="",truncated=False,writable=True,entries=[dict(name="imported.png",directory=False,size=2400000)]))),
             history=[0]*20+[i*30 for i in range(40)]+[1200]*30+[1200-i*40 for i in range(30)],
-            events=[dict(time="10:42:00",level="info",message="Connection recovered; zero speed verified"),
+            events=[dict(time="10:42:00",level="info",message="Connection recovered; zero velocity verified"),
                     dict(time="10:41:50",level="info",message="Simulator connected")])
 
     @Property("QVariantMap", notify=changed)
@@ -585,8 +585,11 @@ def main():
     backend.changed.emit()
     assert control("serialPortChoice").property("currentIndex")==0
     screenshot("settings-serial-port")
-    click("settingsItem_motion")
-    assert control("settingsPageTitle").property("text")=="Motion"
+    click("settingsSection_drive")
+    click("settingsItem_velocity")
+    assert control("settingsPageTitle").property("text")=="Velocity"
+    assert not control("settingsItem_connection").property("visible")
+    assert control("configSaveButton").property("text")=="Save drive"
     assert control("configField_standstill_tolerance").property("value")=="5"
     assert control("configField_standstill_settle_ms").property("value")=="1000"
     click("configField_max_speed")
@@ -608,7 +611,7 @@ def main():
     backend.changed.emit()
     QTest.qWait(30)
     assert not control("configSaveButton").property("enabled")
-    assert "zero speed" in control("configSaveHint").property("text")
+    assert "zero velocity" in control("configSaveHint").property("text")
     backend.data["stopping"]=False
     backend.data["status"]["busy"]=True
     backend.changed.emit()
@@ -626,10 +629,12 @@ def main():
     QTest.qWait(30)
     assert control("configSaveButton").property("enabled")
     assert control("configField_max_speed").property("value")=="1400"
+    screenshot("settings-drive-velocity")
     click("settingsItem_position")
     assert control("configField_min_position").property("visible")
     click("settingsItem_homing")
     assert control("configField_homing_method").property("visible")
+    click("settingsSection_instrument")
     click("settingsItem_connection")
     assert control("serialPortChoice").property("currentIndex")==0
     click("configSaveButton")
@@ -846,7 +851,11 @@ def main():
     window.resize(1024,600)
     click("nav3")
     click("settingsSection_instrument")
-    for category in ("connection","motion","position","homing","software","firmware"):
+    for category in ("connection","software","firmware"):
+        click("settingsItem_"+category)
+        screenshot("settings-compact-"+category)
+    click("settingsSection_drive")
+    for category in ("velocity","position","homing"):
         click("settingsItem_"+category)
         screenshot("settings-compact-"+category)
     click("settingsSection_network")

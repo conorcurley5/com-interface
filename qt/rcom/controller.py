@@ -210,7 +210,7 @@ class Controller:
             if self.standstill.snapshot()["settled"] and not self.status.get("busy"):
                 return
             await asyncio.sleep(0.1)
-        raise DeviceError("Zero speed could not be verified")
+        raise DeviceError("Zero velocity could not be verified")
 
     async def read_velocity(self):
         # Read 0x606C directly: a cached PDO sample cannot prove standstill.
@@ -223,7 +223,7 @@ class Controller:
         return value
 
     async def speed(self, value, *, acceleration=None, deceleration=None):
-        value = number(value, -self.config.max_speed, self.config.max_speed, "Speed", integer=True)
+        value = number(value, -self.config.max_speed, self.config.max_speed, "Velocity", integer=True)
         await self.ensure_ready()
         await self.configure_velocity(acceleration, deceleration)
         await self.device.request("set_velocity", value=value)
@@ -233,7 +233,7 @@ class Controller:
         value = number(value, c.min_position, c.max_position, "Position", integer=True)
         acceleration = number(c.acceleration if acceleration is None else acceleration, 1, 2**31-1, "Acceleration", integer=True)
         deceleration = number(c.deceleration if deceleration is None else deceleration, 1, 2**31-1, "Deceleration", integer=True)
-        position_velocity = number(c.position_velocity if position_velocity is None else position_velocity, 1, c.max_speed, "Positioning speed", integer=True)
+        position_velocity = number(c.position_velocity if position_velocity is None else position_velocity, 1, c.max_speed, "Positioning velocity", integer=True)
         profile = (position_velocity, acceleration, deceleration)
         await self.ensure_ready()
         await self.device.request("stop", priority=True)
@@ -259,7 +259,7 @@ class Controller:
         await self.verify_can()
         self.recovery_required = False
         self.error = ""
-        self.event("info", "Connection recovered; zero speed verified")
+        self.event("info", "Connection recovered; zero velocity verified")
 
     async def enable(self):
         if self.recovery_required:
@@ -356,7 +356,7 @@ class Controller:
                     if abs(actual-step["value"]) <= max(1, abs(step["value"])*0.02):
                         break
                     if time.monotonic() > deadline:
-                        raise DeviceError("Target speed was not reached within 60 seconds")
+                        raise DeviceError("Target velocity was not reached within 60 seconds")
                     await asyncio.sleep(0.1)
                 await self.hold(step["duration"])
             elif kind == "position":
@@ -398,7 +398,7 @@ class Controller:
             await self.wait_stopped()
             await self.verify_can()
             self.recovery_required = False
-            self.event("info", "Controlled stop completed; zero speed verified")
+            self.event("info", "Controlled stop completed; zero velocity verified")
         except (DeviceError, OSError) as exc:
             self.error = f"Stop could not be verified: {exc}. Use the physical stop."
             self.event("error", self.error)
@@ -409,7 +409,8 @@ class Controller:
     async def _execute(self, action, work):
         try:
             await work()
-            self.event("info", f"{action.replace('_', ' ').capitalize()} completed")
+            label = "Velocity" if action == "speed" else action.replace("_", " ").capitalize()
+            self.event("info", f"{label} completed")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -494,7 +495,7 @@ class Controller:
         if self.busy or self.status.get("busy"):
             raise DeviceError("An instrument operation is already in progress")
         if action == "speed":
-            value = number(message.get("value"), -self.config.max_speed, self.config.max_speed, "Speed", integer=True)
+            value = number(message.get("value"), -self.config.max_speed, self.config.max_speed, "Velocity", integer=True)
             acceleration = number(message.get("acceleration", self.config.acceleration), 1, 2**31-1, "Acceleration", integer=True)
             deceleration = number(message.get("deceleration", self.config.deceleration), 1, 2**31-1, "Deceleration", integer=True)
             work = lambda: self.speed(value, acceleration=acceleration, deceleration=deceleration)
@@ -502,7 +503,7 @@ class Controller:
             value = number(message.get("value"), self.config.min_position, self.config.max_position, "Position", integer=True)
             acceleration = number(message.get("acceleration", self.config.acceleration), 1, 2**31-1, "Acceleration", integer=True)
             deceleration = number(message.get("deceleration", self.config.deceleration), 1, 2**31-1, "Deceleration", integer=True)
-            position_velocity = number(message.get("position_velocity", self.config.position_velocity), 1, self.config.max_speed, "Positioning speed", integer=True)
+            position_velocity = number(message.get("position_velocity", self.config.position_velocity), 1, self.config.max_speed, "Positioning velocity", integer=True)
             work = lambda: self.position(value, acceleration=acceleration, deceleration=deceleration, position_velocity=position_velocity)
         elif action == "run_recipe":
             recipe = self.store.get(message.get("recipeId"))

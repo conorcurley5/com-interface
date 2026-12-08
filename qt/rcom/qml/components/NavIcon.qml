@@ -52,6 +52,12 @@ Canvas {
         } else if(name==="computer") {
             box(4,2,16,12,2);box(2,14,20,8,2)
             line(8,6,9,6);line(12,18,18,18);line(6,18,6.01,18)
+        } else if(name==="engine") {
+            line(7,3,15,3);line(11,3,11,6)
+            line(2,10,2,18);line(2,14,5,14)
+            ctx.moveTo(5,9);ctx.lineTo(8,9);ctx.lineTo(10,6);ctx.lineTo(16,6)
+            ctx.lineTo(18,10);ctx.lineTo(22,10);ctx.lineTo(22,19);ctx.lineTo(18,19)
+            ctx.lineTo(16,21);ctx.lineTo(9,21);ctx.lineTo(6,18);ctx.lineTo(5,18);ctx.closePath()
         } else if(name==="wifi") {
             ctx.moveTo(2,8.8);ctx.bezierCurveTo(7.5,3.7,16.5,3.7,22,8.8)
             ctx.moveTo(5,12.3);ctx.bezierCurveTo(8.9,8.8,15.1,8.8,19,12.3)

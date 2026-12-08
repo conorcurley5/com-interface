@@ -5,23 +5,24 @@ sections and child categories. The selected category's controls appear on the ri
 
 | Section | Categories |
 | --- | --- |
-| Instrument | Connection, Motion, Position, Homing, Software update, Module firmware |
+| Instrument | Connection, Software update, Module firmware |
+| Drive | Velocity, Position, Homing |
 | Network | Wi-Fi, Connection status |
 | Display | Brightness, Idle dimming, Screen |
 | Activity | Drive health, Event log |
 | Camera | Connection, Frontend, Basic, Profiles, Advanced |
 
 Main navigation uses sliders, route, hard-drive and settings icons; the
-notifications control uses a bell. Section icons are computer (Instrument), Wi-Fi
-(Network), monitor (Display) and heart (Activity).
+notifications control uses a bell. Section icons are computer (Instrument), engine
+(Drive), Wi-Fi (Network), monitor (Display), heart (Activity) and camera (Camera).
 
 New notifications briefly appear as toasts, then remain in notification history.
 Toasts can be dismissed or opened in the notification center. Bursts are queued;
 existing event history is not replayed as toasts when the console starts. Repeated
 snapshots of the same connection/controller error do not generate repeat alerts.
 
-Instrument edits share one draft across its categories and are only applied by
-**Save instrument**. Section/category selection is retained while visiting other
+Connection and Drive edits share one draft across both sections and are only
+applied by **Save instrument** or **Save drive**. Section/category selection is retained while visiting other
 main pages. The Control page shows **Reset fault & enable** when a drive fault is
 active; confirmation is required because the firmware also enables the drive.
 Drive health retains fault memory/reset controls; Event log displays
@@ -32,7 +33,7 @@ See [Storage setup](storage.md) for USB mounting permissions.
 
 ## Standstill detection
 
-**Instrument → Motion** includes **Standstill tolerance (drive units)** and
+**Drive → Velocity** includes **Standstill tolerance (drive units)** and
 **Standstill settling time (ms)**, defaulting to ±5 units and 1000 ms. With the
 drive configured in rpm, this accepts stationary speed noise such as −3…+3 rpm.
 Choose values appropriate to the instrument; a speed inside this band is treated
@@ -47,7 +48,7 @@ reported as measured standstill.
 
 The same backend result is used by controlled-stop verification, configuration
 saves and application/module updates. The software update page shows a settling
-message until that result is ready. Save changes with **Save instrument**;
+message until that result is ready. Save changes with **Save drive**;
 existing configuration files automatically receive these defaults.
 
 When deploying this change for the first time, an older installed updater may

@@ -80,7 +80,7 @@ Rectangle {
                 Menu {
                     id: addMenu; y: addButton.height; width: addButton.width
                     Repeater {
-                        model: [{kind:"speed",label:"Speed"},{kind:"position",label:"Position"},{kind:"wait",label:"Wait"},{kind:"stop",label:"Stop"}]
+                        model: [{kind:"speed",label:"Velocity"},{kind:"position",label:"Position"},{kind:"wait",label:"Wait"},{kind:"stop",label:"Stop"}]
                         MenuItem { required property var modelData; objectName: "addRecipeStep_"+modelData.kind; text: modelData.label; implicitHeight: 52; onTriggered: root.add(modelData.kind) }
                     }
                 }
@@ -135,16 +135,16 @@ Rectangle {
                     RowLayout {
                     Layout.fillWidth: true; spacing: 10
                     Text { text: String(row.index+1).padStart(2,"0"); color: Theme.accent; font.pixelSize: 20; Layout.preferredWidth: 30 }
-                    Text { text: row.modelData.kind==="speed" ? "Hold speed" : row.modelData.kind==="position" ? "Position" : row.modelData.kind==="wait" ? "Wait" : "Stop"; color: Theme.text; font.pixelSize: 16; Layout.preferredWidth: 105 }
+                    Text { text: row.modelData.kind==="speed" ? "Hold velocity" : row.modelData.kind==="position" ? "Position" : row.modelData.kind==="wait" ? "Wait" : "Stop"; color: Theme.text; font.pixelSize: 16; Layout.preferredWidth: 105 }
                     ColumnLayout {
                         visible: row.motion; Layout.fillWidth: true; spacing: 5
-                        Text { text: row.modelData.kind==="speed" ? "Speed" : "Position"; color: Theme.muted; font.pixelSize: 13 }
+                        Text { text: row.modelData.kind==="speed" ? "Velocity" : "Position"; color: Theme.muted; font.pixelSize: 13 }
                     TouchField {
                         objectName: "recipeStepValue"+row.index
                         value: String(row.modelData.value===undefined ? 0 : row.modelData.value); unit: "units"; Layout.fillWidth: true; implicitWidth: 180; implicitHeight: 54; valuePixelSize: 22; enabled: !root.saving
                         onClicked: {
                             var idx=row.index; var speed=row.modelData.kind==="speed"
-                            control.number(speed ? "Speed" : "Position",row.modelData.value,speed ? -control.config.max_speed : control.config.min_position,speed ? control.config.max_speed : control.config.max_position,true,function(v){root.update(idx,"value",v)})
+                            control.number(speed ? "Velocity" : "Position",row.modelData.value,speed ? -control.config.max_speed : control.config.min_position,speed ? control.config.max_speed : control.config.max_position,true,function(v){root.update(idx,"value",v)})
                         }
                     }
                     }
@@ -158,7 +158,7 @@ Rectangle {
                         onClicked: {var idx=row.index; control.number("Duration in seconds",row.modelData.duration,0.1,86400,false,function(v){root.update(idx,"duration",v)})}
                     }
                     }
-                    Text { visible: row.modelData.kind==="stop"; text: "Verify zero speed before continuing"; color: Theme.muted; font.pixelSize: 14; Layout.fillWidth: true }
+                    Text { visible: row.modelData.kind==="stop"; text: "Verify zero velocity before continuing"; color: Theme.muted; font.pixelSize: 14; Layout.fillWidth: true }
                     ActionButton { text: "↑"; implicitWidth: 50; enabled: row.index>0 && !root.saving; onClicked: root.move(row.index,-1) }
                     ActionButton { text: "↓"; implicitWidth: 50; enabled: row.index<root.steps.length-1 && !root.saving; onClicked: root.move(row.index,1) }
                     ActionButton { text: "×"; destructive: true; implicitWidth: 50; enabled: !root.saving; onClicked: {var copy=root.steps.slice(); copy.splice(row.index,1); root.steps=copy} }
@@ -166,7 +166,7 @@ Rectangle {
                     RowLayout {
                         visible: row.motion; Layout.fillWidth: true; Layout.leftMargin: 40; spacing: 12
                         Repeater {
-                            model: row.modelData.kind==="position" ? [{key:"acceleration",label:"Acceleration"},{key:"deceleration",label:"Deceleration"},{key:"position_velocity",label:"Positioning speed"}] : [{key:"acceleration",label:"Acceleration"},{key:"deceleration",label:"Deceleration"}]
+                            model: row.modelData.kind==="position" ? [{key:"acceleration",label:"Acceleration"},{key:"deceleration",label:"Deceleration"},{key:"position_velocity",label:"Positioning velocity"}] : [{key:"acceleration",label:"Acceleration"},{key:"deceleration",label:"Deceleration"}]
                             ColumnLayout {
                                 id: parameter
                                 required property var modelData
@@ -187,7 +187,7 @@ Rectangle {
                 }
             }
         }
-        Text { text: "Speed steps transition directly to the next speed. Wait stops the motor before waiting; position steps wait for arrival. Every run ends with a verified stop."; color: Theme.muted; font.pixelSize: 13; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+        Text { text: "Velocity steps transition directly to the next velocity. Wait stops the motor before waiting; position steps wait for arrival. Every run ends with a verified stop."; color: Theme.muted; font.pixelSize: 13; Layout.fillWidth: true; wrapMode: Text.WordWrap }
         RowLayout {
             Layout.fillWidth: true
             ActionButton { objectName: "cancelRecipeButton"; text: "Cancel"; enabled: !root.saving; onClicked: root.close() }

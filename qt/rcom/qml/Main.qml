@@ -46,7 +46,7 @@ ApplicationWindow {
         })
         return items
     }
-    readonly property string attentionText: !backend.serviceConnected ? "Control service is offline. Reconnecting automatically…" : (hostSettings.firmware || {}).active ? "Module firmware update in progress. Finish the update in Settings → Instrument → Module firmware." : !available ? (data.linkMessage || "Waiting for controller…") : data.error || (data.recoveryRequired ? "Connection requires recovery. Verify the instrument is clear, then recover to confirm zero speed." : "")
+    readonly property string attentionText: !backend.serviceConnected ? "Control service is offline. Reconnecting automatically…" : (hostSettings.firmware || {}).active ? "Module firmware update in progress. Finish the update in Settings → Instrument → Module firmware." : !available ? (data.linkMessage || "Waiting for controller…") : data.error || (data.recoveryRequired ? "Connection requires recovery. Verify the instrument is clear, then recover to confirm zero velocity." : "")
     readonly property string motionSummary: data.stopping ? "Verifying stop…" : run.state==="running" ? "Recipe running · step "+run.step+" / "+run.total : data.busy ? "Operation in progress…" : ready ? "Ready for motion" : "Motion locked"
     property string confirmTitle: ""
     property string confirmText: ""

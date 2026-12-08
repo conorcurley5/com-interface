@@ -45,7 +45,7 @@ def validate_recipe(data: dict, config: Config) -> dict:
         kind = step.get("kind")
         if kind == "speed":
             result["steps"].append({"kind": kind,
-                "value": number(step.get("value"), -config.max_speed, config.max_speed, "Speed", integer=True),
+                "value": number(step.get("value"), -config.max_speed, config.max_speed, "Velocity", integer=True),
                 "duration": number(step.get("duration"), 0.1, 86400, "Hold duration")})
         elif kind == "position":
             result["steps"].append({"kind": kind,
@@ -64,7 +64,7 @@ def validate_recipe(data: dict, config: Config) -> dict:
                     result["steps"][-1][key] = number(step[key], 1, 2**31 - 1, label, integer=True)
             if kind == "position" and "position_velocity" in step:
                 result["steps"][-1]["position_velocity"] = number(
-                    step["position_velocity"], 1, config.max_speed, "Positioning speed", integer=True)
+                    step["position_velocity"], 1, config.max_speed, "Positioning velocity", integer=True)
     return result
 
 
